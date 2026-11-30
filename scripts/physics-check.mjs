@@ -131,6 +131,7 @@ function check(label, ok, detail = '') {
 // stepped down the far side in one frame.
 {
   const { createTerrain, settleOnGround } = await import('../src/terrain.js');
+  const { createGround } = await import('../src/ground.js');
   const dt = 1 / 60;
 
   // A hill that climbs at 40%, falls at 40% down the far side, and then levels
@@ -141,7 +142,7 @@ function check(label, ok, detail = '') {
     if (z > -20) return 4 + (z + 10) * 0.4;
     return 0;
   };
-  const terrain = createTerrain({ height: hill });
+  const terrain = createTerrain({ ground: createGround({ base: hill }) });
 
   const { createVehicle } = await import('../src/vehicle.js');
   function makeCar() {
@@ -213,12 +214,13 @@ function check(label, ok, detail = '') {
 // lift without the whole body following.
 {
   const { createTerrain, settleOnGround } = await import('../src/terrain.js');
+  const { createGround } = await import('../src/ground.js');
   const { createVehicle } = await import('../src/vehicle.js');
   const deg = (r) => (r * 180) / Math.PI;
 
   // A slope climbing 20% towards -Z. Driving straight at it, the car's pitch
   // has to be the angle of the slope, whichever way it is worked out.
-  const slope = createTerrain({ height: (x, z) => z * 0.2 });
+  const slope = createTerrain({ ground: createGround({ base: (x, z) => z * 0.2 }) });
   const car = createVehicle({ type: 'sedan', color: 0x888888, x: 0, z: 0 });
   car.heading = Math.PI;
   // The ground climbs towards +Z, so a car facing -Z is going downhill and its
@@ -232,7 +234,7 @@ function check(label, ok, detail = '') {
     Math.abs(car.groundRoll) < 1e-6);
 
   // Flat ground: level, and at the height of the ground.
-  const flat = createTerrain({ height: () => 3 });
+  const flat = createTerrain({ ground: createGround({ base: () => 3 }) });
   car.heading = 0;
   settleOnGround(flat, car, 0);
   check('a car on flat ground is level',
@@ -242,7 +244,7 @@ function check(label, ok, detail = '') {
 
   // A step under the left wheels only. The car has to roll, and the springs on
   // that side have to be pressed.
-  const kerb = createTerrain({ height: (x) => (x < 0 ? 0.4 : 0) });
+  const kerb = createTerrain({ ground: createGround({ base: (x) => (x < 0 ? 0.4 : 0) }) });
   car.x = 0;
   car.heading = 0;
   settleOnGround(kerb, car, 0);

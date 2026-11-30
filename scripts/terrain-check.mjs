@@ -17,7 +17,14 @@ globalThis.document = {
   },
 };
 
-const { createTerrain, leanOn, settleOnGround, surfaceAreas, SURFACE_KINDS } = await import('../src/terrain.js');
+const { createTerrain, leanOn, settleOnGround } = await import('../src/terrain.js');
+const { createGround, surfaceAreas, SURFACE_KINDS } = await import('../src/ground.js');
+
+// A terrain over a plain height: the ground the check wants is the land
+// itself, with nothing laid on it.
+function terrainOver(base, options = {}) {
+  return createTerrain({ ground: createGround({ base, ...options }) });
+}
 
 let failures = 0;
 function check(label, ok, detail = '') {
@@ -27,7 +34,7 @@ function check(label, ok, detail = '') {
 
 // Ground that climbs at a steady rate towards +Z.
 const RISE = 0.2;
-const ramp = createTerrain({ height: (x, z) => z * RISE });
+const ramp = terrainOver((x, z) => z * RISE);
 
 // A height, and a lean that matches it.
 {
@@ -46,7 +53,7 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
 
 // Flat ground is exactly flat, with no lean to it at all.
 {
-  const flat = createTerrain({ height: () => 3.5 });
+  const flat = terrainOver(() => 3.5);
   const n = flat.normalAt(40, -70);
   check('flat ground is straight up',
     n.x === 0 && n.y === 1 && n.z === 0, `n=(${n.x}, ${n.y}, ${n.z})`);
@@ -69,7 +76,7 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
     Math.abs(uphill.roll) < 1e-6);
 
   // The same ground, but climbing towards +X, seen by a car facing +Z.
-  const across = createTerrain({ height: (x) => x * RISE });
+  const across = terrainOver((x) => x * RISE);
   const side = leanOn(across.normalAt(0, 0), 0);
   check('a slope across the path is a roll',
     Math.abs(side.pitch) < 1e-6 && Math.abs(Math.abs(side.roll) - Math.atan(RISE)) < 1e-6,
@@ -96,7 +103,7 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
 // difference quotient reaches across the kerb and reads its height as a
 // slope. That is the case that has to be caught here.
 {
-  const kerb = createTerrain({ height: (x) => (x < 0 ? 0 : 1.5) });
+  const kerb = terrainOver((x) => (x < 0 ? 0 : 1.5));
   const nearTop = kerb.normalAt(0.6, 0);
   const nearBelow = kerb.normalAt(-0.6, 0);
   check('the flat just beside a kerb is flat', Math.abs(nearTop.y - 1) < 0.02,
@@ -117,19 +124,23 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
     { kind: 'sand', ring: [[0, 0], [20, 0], [20, 20], [0, 20]] },
     { kind: 'asphalt', rect: { minX: -10, maxX: 10, minZ: -10, maxZ: 10 } },
   ]);
-  const ground = createTerrain({ height: () => 0, kinds: areas, fallback: 'grass' });
+  const ground = createGround({ base: () => 0, fallback: 'grass' });
+  for (const area of areas) ground.addArea(area);
+  const terrain = createTerrain({ ground });
   check('a named patch answers with its material', ground.kindAt(5, 5) === 'sand');
   check('the ground outside every patch is the default', ground.kindAt(50, 50) === 'grass');
   check('a patch listed first wins', ground.kindAt(1, 1) === 'sand');
 
-  const sand = ground.surfaceAt(10, 10);
+  const sand = terrain.surfaceAt(10, 10);
   check('one sample gives height, lean and material at once',
-    sand.height === 0 && sand.ny === 1 && sand.kind === 'sand' && sand.grip > 0 && sand.drag > 1);
+    sand.height === SURFACE_KINDS.sand.lift && sand.ny === 1 && sand.kind === 'sand'
+    && sand.grip > 0 && sand.drag > 1);
   check('sand grips less than a road', SURFACE_KINDS.sand.grip < SURFACE_KINDS.asphalt.grip);
   check('sand drags more than a road', SURFACE_KINDS.sand.drag > SURFACE_KINDS.asphalt.drag);
+  const lava = createGround({ base: () => 0 });
+  lava.addArea({ kind: 'lava', rect: { minX: -1, maxX: 1, minZ: -1, maxZ: 1 } });
   check('an unknown material falls back rather than crashing',
-    createTerrain({ height: () => 0, kinds: [{ kind: 'lava', rect: { minX: -1, maxX: 1, minZ: -1, maxZ: 1 } }] })
-      .surfaceAt(0, 0).grip === SURFACE_KINDS.asphalt.grip);
+    createTerrain({ ground: lava }).surfaceAt(0, 0).grip === SURFACE_KINDS.asphalt.grip);
 }
 
 // A wall along the side of the hill only exists where the hill is above the
@@ -206,7 +217,7 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
 {
   const { buildCity } = await import('../src/city.js');
   const city = buildCity();
-  const { MAP, ROAD_W } = await import('../src/config.js');
+  const { MAP, ROAD_W, ROAD_TOP } = await import('../src/config.js');
 
   // The road list is where a strip records the piece of road it laid, so a
   // diagonal on the ground shows up in it at the height it was drawn.
@@ -222,7 +233,7 @@ const ramp = createTerrain({ height: (x, z) => z * RISE });
   const climb = city.terrain.heightAt(MAP.hill.roadX, MAP.hill.zHigh);
   const foot = city.terrain.heightAt(MAP.hill.roadX, MAP.hill.zLow);
   check('a road up the hill climbs with it',
-    Math.abs(climb - MAP.hill.rise) < 0.05 && Math.abs(foot) < 0.05,
+    Math.abs(climb - (MAP.hill.rise + ROAD_TOP)) < 0.05 && Math.abs(foot - ROAD_TOP) < 0.05,
     `foot ${foot.toFixed(2)}, top ${climb.toFixed(2)}, rise ${MAP.hill.rise}`);
   void ROAD_W;
 }

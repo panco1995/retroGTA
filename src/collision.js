@@ -249,9 +249,22 @@ export function blocked(x, z, radius, colliders, span = null) {
         return true;
       }
     }
+    // A car is not a wall of one height: its bonnet is about a metre up and its
+    // roof half a metre above that. A body's feet are compared with the height
+    // of the car at the spot it is going to, which is what makes the bonnet
+    // something a jump reaches and the roof something it does not - unless the
+    // body is standing on the bonnet already.
+    //
+    // Only a collider that answers with `topAt` is treated this way. Every other
+    // wall keeps the single `maxY` it was built with, and a wall with no height
+    // at all is still a wall of the world that stops anything.
+    if (c.topAt && span) {
+      const top = c.topAt(x, z);
+      if (top !== null && top !== undefined && span.min >= top) continue;
+    }
     // A wall that stands below the body, or above its head, is not in the
     // way: what is in the way is a wall the body would have to go through.
-    if (span && c.minY !== undefined && !c.ledge
+    if (span && c.minY !== undefined && !c.ledge && !c.topAt
       && (span.max <= c.minY || span.min >= c.maxY)) continue;
     if (c.circle) {
       const px = x - c.x;

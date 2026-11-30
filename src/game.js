@@ -1014,15 +1014,63 @@ export function createGame(canvas) {
     }
   }
 
+  // The car a person is standing on, if any: the one whose deck is what their
+  // feet are resting on.
+  //
+  // A car that drives off carries whoever is on its roof. The ground under a
+  // walker is read from where the cars are now, so without this the walker would
+  // be left standing on the roof's old position and step down onto the street as
+  // the car pulled away. What is carried is the car's own movement since the last
+  // frame, added to the walker's position: they keep their footing on it, and
+  // keep it while it turns.
+  //
+  // `body.onCar` is where the car was when it was last carried, so the next
+  // frame knows how far it has moved. A walker who steps off is simply not on a
+  // deck any more, and the record is dropped.
+  function carryOnCar(body) {
+    let on = null;
+    let best = 0;
+    for (const vehicle of world.vehicles) {
+      if (vehicle.group.visible === false) continue;
+      const deck = vehicle.deckAt(body.x, body.z);
+      if (deck === null || deck === undefined) continue;
+      if (body.y === undefined || body.y < deck - 0.35) continue;
+      if (deck > best) { best = deck; on = vehicle; }
+    }
+    if (!on) {
+      body.onCar = null;
+      return;
+    }
+    const last = body.onCar && body.onCar.vehicle === on ? body.onCar : null;
+    if (last) {
+      // Where the car has moved to, in the walker's own frame.
+      const movedX = on.x - last.x;
+      const movedZ = on.z - last.z;
+      const turn = on.heading - last.heading;
+      if (movedX || movedZ || turn) {
+        const cos = Math.cos(turn);
+        const sin = Math.sin(turn);
+        const rx = body.x - last.x;
+        const rz = body.z - last.z;
+        body.x = on.x + rx * cos + rz * sin;
+        body.z = on.z + (rz * cos - rx * sin);
+        body.heading += turn;
+      }
+    }
+    body.onCar = { vehicle: on, x: on.x, z: on.z, heading: on.heading };
+  }
+
   // Follows the ground under one person: the fall off a bank, the arc of a
-  // jump, and the step down a kerb. Every person goes through here, so nobody
-  // is put on the ground by hand and nobody teleports down a hillside.
+  // jump, the step down a kerb, and the top of a car they are standing on.
+  // Every person goes through here, so nobody is put on the ground by hand and
+  // nobody teleports down a hillside.
   //
   // The engine owns a body that has been knocked down, so a person who is a
   // ragdoll is left to it.
   function settlePerson(body, actor, dt) {
     if (actor?.ragdoll) return;
-    placePerson(body, world.ground, dt);
+    carryOnCar(body);
+    placePerson(body, groundUnder, dt);
     syncPerson(body, actor ?? body);
   }
 
@@ -1284,6 +1332,25 @@ export function createGame(canvas) {
     return scratch;
   }
 
+  // The height a person's feet stand at, which is the ground or the top of a
+  // car, whichever is higher.
+  //
+  // A car is something to stand on as well as something to walk round. Its
+  // bonnet is about a metre up and its roof about one and three quarters, so a
+  // jump from the street reaches the bonnet and a jump from the bonnet reaches
+  // the roof. What makes that work is that the car's top is read as *ground*:
+  // the walker's own footing puts them on it, they step off it when they walk
+  // past the edge, and the step down is a step rather than a fall.
+  function groundUnder(x, z) {
+    let best = world.ground(x, z);
+    for (const vehicle of world.vehicles) {
+      if (vehicle.group.visible === false) continue;
+      const deck = vehicle.deckAt(x, z);
+      if (deck !== null && deck !== undefined && deck > best) best = deck;
+    }
+    return best;
+  }
+
   // The colliders one body has to avoid: the world around it, the driven car
   // and the people it should not walk through. The answer is per point, so a
   // body only ever looks at the colliders near where it stands.
@@ -1414,14 +1481,15 @@ export function createGame(canvas) {
   // somebody already on the hill, and which of those they are is decided by the
   // spot being tested.
   function playerSpan() {
-    const here = world.ground(player.x, player.z);
+    const here = groundUnder(player.x, player.z);
     // The highest the feet can get from here: the ground this jump started from
     // plus what a jump reaches. Standing still, that is a jump's height above
-    // where they are, which is what lets them hop onto a kerb; mid jump it is the
-    // same number, because the jump started from the same ground.
+    // where they are, which is what lets them hop onto a kerb or a car's bonnet;
+    // mid jump it is the same number, because the jump started from the same
+    // ground.
     const reach = (player.takeoffY ?? here) + JUMP_REACH;
     const feet = Math.max(here, Math.min(player.y ?? here, reach));
-    return { min: feet, max: feet + BODY_SPAN, reach, groundAt: world.ground };
+    return { min: feet, max: feet + BODY_SPAN, reach, groundAt: groundUnder };
   }
 
   function updateJump(dt) {
@@ -1433,7 +1501,7 @@ export function createGame(canvas) {
       player.vy = JUMP_SPEED;
       // The ground it was made from. What the jump can carry the player over is
       // measured from here, not from wherever the arc happens to be.
-      player.takeoffY = world.ground(player.x, player.z);
+      player.takeoffY = groundUnder(player.x, player.z);
     }
   }
 

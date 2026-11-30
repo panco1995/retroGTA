@@ -166,7 +166,10 @@ const ramp = terrainOver((x, z) => z * RISE);
   const edge = h.roadX + hw;
   const CAR_SPAN = 3.2;
 
-  const walls = city.colliders.filter((c) => c.minY !== undefined);
+  // The walls that stand along the edge of the hill. A parked car carries a
+  // height of its own too - it is something to stand on - and is not one of
+  // them.
+  const walls = city.colliders.filter((c) => c.minY !== undefined && !c.moving);
   check('the hill has walls along its sides', walls.length > 10,
     `${walls.length} pieces`);
 

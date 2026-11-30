@@ -25,6 +25,8 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **People follow the ground the same way.** Everyone carries their own height and their own vertical speed - the player, the hand-placed walkers and the streamed crowd, all through one rule. Stepping off a bank is a fall of the height of the bank and takes as long as that fall takes, instead of putting the character at the bottom of it in one frame. A jump is a vertical speed rather than a height above the ground, so a jump off a bank lands at the bottom of it. A kerb is still a step and not a fall. A person is not carried up a slope by their legs, so walking up a hill never launches them.
 
+**Cars are something to stand on.** A car's top is ground: a person lands on it, walks along it, and steps off the end. It is not one flat surface either - the bonnet is about a metre up, the roof half a metre above that, so a jump from the street lands on the bonnet and a jump from the bonnet reaches the roof. What decides it is a jump's own height against the height of the car where the walker is going, which is why a bus (nearly three metres) cannot be climbed and a hatchback can. A car that drives off carries whoever is on its roof.
+
 **Ground with a surface.** The ground is the shape of the land plus the surface laid on it - the roads, the pavements, the sand - and one lookup answers both how high it is and what it is made of. Sand takes grip and top speed away; a pavement is a little slower than the road. Everything asks the same object, so a car and a person always stand on the same answer: a person in the middle of the road stands on the road, and a car's wheels touch the pavement it is on.
 
 **Collision with a sense of height.** A collider can carry `minY`/`maxY` and is then only in the way of a body whose own range overlaps. The side of a hill is solid without walling off the street at its foot, where the hill is level with the street. A body is stopped by what it would have to go through, not by everything that happens to be in the way at some height: a person steps off a bank they are standing above and hops up onto one.
@@ -198,7 +200,7 @@ The crowd reacts to traffic: it waits at the curb, hurries across when a car app
 | `src/prop-physics.js` | Street furniture thrown by a car: how it flies, lands, blocks the road it lands on |
 | `src/ragdoll.js` | A knocked-down person: every joint a body, the seams constraints |
 | `src/shocks.js` | Sparks from a lamp post that has been knocked down |
-| `src/vehicle.js` | The 12 vehicle builders, driving state, wheels and suspension |
+| `src/vehicle.js` | The 12 vehicle builders, driving state, wheels and suspension, and what can be stood on |
 | `src/actor.js` | The person model: joints merged per material, walk, seated and down poses |
 | `src/npc.js` | Pedestrian kinds, the sidewalk graph, the streamed crowd |
 | `src/traffic.js` | Block lane loops, ambient traffic, car following |

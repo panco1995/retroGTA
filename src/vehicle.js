@@ -876,6 +876,20 @@ function buildSedan(group, color, taxi) {
     // The driver's seat: the eyes sit high enough to clear the roof, and low
     // enough that the head stays under the headliner.
     seat: { x: -0.36, y: 1.20 },
+    // What can be stood on, front to back: the bonnet, the roof, the boot. Each
+    // is a height above the car's origin and the stretch of its own length it
+    // covers, so a person can hop onto the bonnet and from there onto the roof.
+    //
+    // The stretches meet with no gaps: a gap between two of them would be a
+    // sliver of car with nothing to stand on, and a walker crossing it would drop
+    // through the car. The windscreen is covered by the bonnet running up to the
+    // roof, because a person stepping across it is stepping up, not finding a
+    // hole.
+    decks: [
+      { y: 0.99, from: 0.49, to: 2.25 },
+      { y: 1.66, from: -1.3, to: 0.49 },
+      { y: 0.99, from: -2.25, to: -1.3 },
+    ],
   };
 }
 
@@ -923,6 +937,12 @@ function buildHatchback(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 4.0, width: 1.78, radius: 1.55,
     seat: { x: -0.36, y: 1.14 },
+    // Bonnet, then the roof all the way back - a hatchback has a tailgate, not
+    // a boot.
+    decks: [
+      { y: 0.97, from: 0.5, to: 1.95 },
+      { y: 1.6, from: -1.95, to: 0.5 },
+    ],
   };
 }
 
@@ -971,6 +991,12 @@ function buildSuv(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 4.8, width: 1.98, radius: 1.85,
     seat: { x: -0.36, y: 1.62 },
+    // A tall bonnet, a roof with rails on it, and a tailgate below the glass.
+    decks: [
+      { y: 1.33, from: 0.6, to: 2.35 },
+      { y: 2.08, from: -1.75, to: 0.6 },
+      { y: 1.33, from: -2.35, to: -1.75 },
+    ],
   };
 }
 
@@ -1022,6 +1048,12 @@ function buildPickup(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 5.4, width: 1.96, radius: 2.05,
     seat: { x: -0.36, y: 1.58 },
+    // The bonnet, the cab roof, and the floor of the open bed behind it.
+    decks: [
+      { y: 1.52, from: 0.75, to: 2.7 },
+      { y: 2.04, from: -0.33, to: 0.75 },
+      { y: 0.77, from: -2.7, to: -0.33 },
+    ],
   };
 }
 
@@ -1073,6 +1105,12 @@ function buildSports(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 4.65, width: 1.98, radius: 1.7,
     seat: { x: -0.36, y: 0.93 },
+    // Low enough to be awkward: a long bonnet, then the roof and the deck
+    // behind it, both close to the ground.
+    decks: [
+      { y: 0.86, from: 0.7, to: 2.3 },
+      { y: 1.4, from: -2.3, to: 0.7 },
+    ],
   };
 }
 
@@ -1134,6 +1172,12 @@ function buildVan(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 4.9, width: 1.95, radius: 1.85,
     seat: { x: -0.42, y: 1.35 },
+    // A short bonnet and one long cargo roof: too high to jump to from the
+    // ground, which is right for a van.
+    decks: [
+      { y: 1.15, from: 1.9, to: 2.45 },
+      { y: 1.86, from: -2.45, to: 1.9 },
+    ],
   };
 }
 
@@ -1201,6 +1245,9 @@ function buildBus(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 10.7, width: 2.5, radius: 5.3,
     seat: { x: -0.62, y: 2.3 },
+    // One flat roof the whole length of it, nearly three metres up: nothing
+    // gets onto a bus from the ground, which is right.
+    decks: [{ y: 2.92, from: -5.35, to: 5.35 }],
   };
 }
 
@@ -1259,6 +1306,11 @@ function buildTruck(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 6.8, width: 2.42, radius: 3.3,
     seat: { x: -0.46, y: 1.7 },
+    // The cab, and then the roof of the cargo box behind it, which is lower.
+    decks: [
+      { y: 2.3, from: 0.9, to: 3.4 },
+      { y: 2.05, from: -3.4, to: 0.9 },
+    ],
   };
 }
 function buildAmbulance(group, color) {
@@ -1320,6 +1372,11 @@ function buildAmbulance(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 5.85, width: 2.04, radius: 2.1,
     seat: { x: -0.44, y: 1.65 },
+    // The cab, then the box body behind it with the red flash on the roof.
+    decks: [
+      { y: 2.3, from: 0.9, to: 2.9 },
+      { y: 2.16, from: -2.9, to: 0.9 },
+    ],
   };
 }
 
@@ -1390,6 +1447,11 @@ function buildFireTruck(group, color) {
   return {
     wheels, tails: [tailL, tailR], length: 7.8, width: 2.48, radius: 4.0,
     seat: { x: -0.5, y: 1.75 },
+    // The cab, the roof of the body behind it, and the ladder lying on that.
+    decks: [
+      { y: 2.34, from: 1.1, to: 3.9 },
+      { y: 2.2, from: -3.9, to: 1.1 },
+    ],
   };
 }
 
@@ -1439,6 +1501,22 @@ export const VEHICLE_COLORS = {
 };
 
 const footprints = new Map();
+
+// The highest point of a car above its origin: the highest thing that can be
+// stood on, or its roof if it has no decks written down.
+function topOf(vehicle) {
+  let top = 0;
+  for (const deck of vehicle.decks ?? []) top = Math.max(top, deck.y);
+  return top;
+}
+
+// The lowest thing a car can be stood on. A point on the car that no deck covers
+// - the sliver between the bumper and the bonnet - is as high as that.
+function lowestOf(vehicle) {
+  let low = Infinity;
+  for (const deck of vehicle.decks ?? []) low = Math.min(low, deck.y);
+  return Number.isFinite(low) ? low : 0;
+}
 
 export function vehicleFootprint(type) {
   const key = type in BUILDERS ? type : 'sedan';
@@ -1529,6 +1607,9 @@ export function createVehicle(cfg) {
     length: built.length,
     width: built.width,
     radius: built.radius,
+    // What can be stood on: the bonnet, the roof, the boot, as built. See
+    // `deckAt`, which answers with the highest one at a point on the car.
+    decks: built.decks ?? [],
     // Rough momentum proxy: bigger bodies push smaller ones around.
     mass: Math.max(3, built.length * built.width * 0.75),
     knockVX: 0,
@@ -1589,6 +1670,24 @@ export function createVehicle(cfg) {
       box.heading = this.heading;
       box.halfL = this.length / 2;
       box.halfW = this.width / 2;
+      // How high the car is, so a body standing on its roof is above it and not
+      // inside it. The top is the highest deck, which is the roof on everything
+      // with one; the bottom is the ground the car stands on.
+      box.minY = this.y ?? 0;
+      box.maxY = box.minY + topOf(this);
+      // And how high it is *there*: a bonnet is lower than a roof, and a jump
+      // that reaches the bonnet at the nose of the car would be stopped by the
+      // roof if the whole car were one height.
+      //
+      // Off the car altogether - the sliver between the bumper and the bonnet -
+      // the height is the lowest of its decks. Falling back to the roof instead
+      // made the nose of the car a wall a jump could not clear, which is exactly
+      // the place a jump is meant to land.
+      box.topAt = (atX, atZ) => {
+        const deck = this.deckAt(atX, atZ);
+        if (deck !== null && deck !== undefined) return deck;
+        return box.minY + lowestOf(this);
+      };
       return box;
     },
     // Half extent of the body along its own side axis, so a spot beside the
@@ -1598,6 +1697,34 @@ export function createVehicle(cfg) {
       const s = Math.abs(Math.sin(this.heading));
       const { hx, hz } = this.aabb();
       return hx * c + hz * s;
+    },
+    // The height of the top of the car at a point, or null if the point is not
+    // over it. A car is not one flat wall: its bonnet is about a metre up, its
+    // roof half a metre above that, its boot a metre again. What a person can
+    // stand on is whichever of those is under them, and how high it is decides
+    // whether they can get up there at all - a jump reaches a bonnet, and from
+    // the bonnet a second jump reaches the roof.
+    //
+    // The car's own pitch and roll are included, because a car leaning on a
+    // slope has its roof leaning with it.
+    deckAt(worldX, worldZ) {
+      if (!this.decks || this.decks.length === 0) return null;
+      const dx = worldX - this.x;
+      const dz = worldZ - this.z;
+      const cos = Math.cos(this.heading);
+      const sin = Math.sin(this.heading);
+      // Into the car's own frame: forward along the nose, side across it.
+      const side = dx * cos - dz * sin;
+      const along = dx * sin + dz * cos;
+      if (Math.abs(side) > this.width / 2 - 0.06) return null;
+      let best = null;
+      for (const deck of this.decks) {
+        if (along < deck.from || along > deck.to) continue;
+        if (best === null || deck.y > best) best = deck.y;
+      }
+      if (best === null) return null;      // The lean of the car on the ground, and of its springs, tip that height.
+      const pitched = -Math.sin(this.pitch || 0) * along - Math.sin(this.groundRoll || 0) * side;
+      return (this.y ?? 0) + best + pitched + (this.bounce || 0);
     },
     updateVisual(dt) {
       const settle = Math.exp(-7 * dt);

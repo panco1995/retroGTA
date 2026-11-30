@@ -18,6 +18,7 @@ import { createPedestrianCrowd } from './npc.js';
 import { createPropPhysics } from './prop-physics.js';
 import { settleOnGround } from './terrain.js';
 import { placePerson } from './footing.js';
+import { GRAVITY } from './physics.js';
 import { releaseRagdoll, startRagdoll, stepPhysics, stepRagdolls } from './ragdoll.js';
 import { createTraffic } from './traffic.js';
 import { onLangChange, t } from './i18n.js';
@@ -39,6 +40,11 @@ const LOOK_VIEWS = new Set(['follow', 'first']);
 
 const ENTER_RANGE = 20;
 const JUMP_SPEED = 7.4;
+// How high a jump of that speed carries the feet, in metres: `v^2 / 2g`. Read
+// from the same gravity the rest of the game falls at, so the height a wall has
+// to be for a jump to clear it and the height the jump actually reaches cannot
+// disagree.
+const JUMP_REACH = (JUMP_SPEED * JUMP_SPEED) / (2 * GRAVITY);
 // A moving car is much heavier than a person: touches below BUMP_SPEED just
 // nudge them aside, faster hits go through the momentum model and scale the
 // knockdown (and death) chance by the impact and the car's mass.
@@ -677,6 +683,7 @@ export function createGame(canvas) {
       min: low,
       max: low + CAR_SPAN,
       ground: here,
+      groundAt: world.terrain.heightAt,
       // Off the ground: the car is flying, and the face of the hill is under it
       // rather than in front of it.
       over: !!vehicle.airborne,
@@ -1389,16 +1396,32 @@ export function createGame(canvas) {
     return yaw;
   }
 
-  // The player's body, as the height range it fills: from the ground under
-  // their feet, plus whatever the jump has lifted them by, to the top of
-  // their head.
+  // The player's body, as the height range it fills: from their feet to the top
+  // of their head.
   //
   // This is what lets them step off a bank and hop up onto one: a wall that
   // stands below their feet is a wall they are already above, and a wall they
   // have jumped above is one they can pass.
+  //
+  // The feet are where they are, but only as high as the jump they are on could
+  // have lifted them. Read at face value, a jump raised the feet a metre and a
+  // bit, and every wall lower than the arc stopped counting the moment the arc
+  // passed it: the player went through sideways and came down on the far side,
+  // which on the hill is ground metres above the street they jumped from.
+  //
+  // `groundAt` is the ground where the body is going, not where it is: a lip is
+  // a wall to somebody coming at it from the street and is the ground under
+  // somebody already on the hill, and which of those they are is decided by the
+  // spot being tested.
   function playerSpan() {
-    const feet = player.y ?? world.ground(player.x, player.z);
-    return { min: feet, max: feet + BODY_SPAN };
+    const here = world.ground(player.x, player.z);
+    // The highest the feet can get from here: the ground this jump started from
+    // plus what a jump reaches. Standing still, that is a jump's height above
+    // where they are, which is what lets them hop onto a kerb; mid jump it is the
+    // same number, because the jump started from the same ground.
+    const reach = (player.takeoffY ?? here) + JUMP_REACH;
+    const feet = Math.max(here, Math.min(player.y ?? here, reach));
+    return { min: feet, max: feet + BODY_SPAN, reach, groundAt: world.ground };
   }
 
   function updateJump(dt) {
@@ -1408,6 +1431,9 @@ export function createGame(canvas) {
     if (input.consume('brake') && !player.airborne) {
       player.airborne = true;
       player.vy = JUMP_SPEED;
+      // The ground it was made from. What the jump can carry the player over is
+      // measured from here, not from wherever the arc happens to be.
+      player.takeoffY = world.ground(player.x, player.z);
     }
   }
 

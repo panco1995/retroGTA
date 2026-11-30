@@ -227,15 +227,19 @@ const ramp = terrainOver((x, z) => z * RISE);
   // way at some height.
   {
     const { moveCircle } = await import('../src/collision.js');
-    const spanAt = (x, z, lift = 0) => {
-      const feet = city.terrain.heightAt(x, z) + lift;
-      return { min: feet, max: feet + 1.8 };
+    // The span a walker's body fills, as game.js builds it: feet, head, the
+    // highest a jump could take them, and the ground where they are going.
+    const spanAt = (lift = 0) => (x, z) => {
+      const here = city.terrain.heightAt(x, z);
+      const reach = here + lift + 1.14;
+      const feet = Math.max(here, Math.min(here + lift, reach));
+      return { min: feet, max: feet + 1.8, reach, groundAt: city.terrain.heightAt };
     };
     const walk = (from, dx, lift = 0) => {
       let x = from;
       let z = -16;
       for (let i = 0; i < 200; i += 1) {
-        const step = moveCircle(x, z, dx, 0, 0.38, city.colliders, spanAt(x, z, lift));
+        const step = moveCircle(x, z, dx, 0, 0.38, city.colliders, spanAt(lift)(x, z));
         x = step.x;
         z = step.z;
       }
@@ -250,6 +254,51 @@ const ramp = terrainOver((x, z) => z * RISE);
     check('a person can hop up onto the bank',
       walk(edge + 2, -0.05, 1.2) < edge,
       `got to x ${walk(edge + 2, -0.05, 1.2).toFixed(1)}`);
+
+    // And a hop does not carry them up the side of the hill. The low ends of its
+    // edge are shorter than a jump, so read by the feet alone a hop at the foot
+    // of the hill went over the lip and put the walker down on ground a metre
+    // and a half above where the jump could reach.
+    //
+    // The check is the one the game does: jump, walk at the hill while the body
+    // is in the air, and see where it is put down. What a jump may put a walker
+    // on is ground within a jump's reach of where they took off; the hill behind
+    // these lips is not.
+    const JUMP_REACH = 1.14;
+    const hops = [
+      ['west edge at z -16.4', edge - 2.5, -16.4, 1, 0],
+      ['west edge at z -71.7', edge - 2.5, -71.7, 1, 0],
+      ['east edge at z -16.4', h.roadX + hw + 2.5, -16.4, -1, 0],
+      ['east edge at z -71.7', h.roadX + hw + 2.5, -71.7, -1, 0],
+    ];
+    for (const [label, fromX, z, dx, dz] of hops) {
+      const takeoff = city.terrain.heightAt(fromX, z);
+      let x = fromX;
+      let zz = z;
+      // The arc of a jump: the feet start at the ground and rise and fall.
+      let feet = takeoff;
+      let vy = 7.4;
+      for (let i = 0; i < 220; i += 1) {
+        vy -= 24 / 60;
+        feet += vy / 60;
+        if (feet <= takeoff) break;
+        const span = {
+          min: feet,
+          max: feet + 1.8,
+          reach: takeoff + JUMP_REACH,
+          groundAt: city.terrain.heightAt,
+        };
+        const step = moveCircle(x, zz, dx * 6.8 / 60, dz * 6.8 / 60, 0.38, city.colliders, span);
+        x = step.x;
+        zz = step.z;
+      }
+      // Where they land, and whether that is ground the jump could have reached.
+      const landed = city.terrain.heightAt(x, zz);
+      check(`a hop does not carry a walker up the ${label}`,
+        landed <= takeoff + JUMP_REACH,
+        `landed at ${landed.toFixed(2)} m, took off at ${takeoff.toFixed(2)} m,`
+        + ` a jump reaches ${(takeoff + JUMP_REACH).toFixed(2)} m`);
+    }
   }
 }
 

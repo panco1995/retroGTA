@@ -123,12 +123,12 @@ export function circleExitsFromObb(x, z, radius, ox, oz, heading, halfL, halfW) 
 // back for it. It still stops the car.
 const REGION = { region: true };
 
-// How far above the ground outside a ledge a car's own ground has to be for the
-// car to count as standing on the hill the ledge belongs to rather than at its
-// foot. A kerb is a step, not a rise: a car on the street below the hill has its
-// ground level with the ground outside the edge, and a car on the hill is metres
-// above it.
-const LEDGE_RISE = 0.6;
+// How far below the top of a ledge the ground under a body may be and still
+// count as standing on the raised piece of ground the ledge belongs to rather
+// than at its foot. A kerb is a step, not a rise: a body on the street below the
+// hill has its ground level with the ground outside the edge, and a body on the
+// hill has its ground up at the top of it.
+const LEDGE_GIVE = 0.5;
 
 // The collider that stops a car, if one does.
 //
@@ -165,13 +165,10 @@ function blockerFor(x, z, heading, length, width, colliders, circles, span = nul
     // stopped by it. But a car standing on the hill above it stands on the same
     // ground the lip reaches, and must be able to drive off the edge.
     //
-    // What tells the two apart is not how high the car is - on a slope the
-    // ground under it is somewhere between the foot and the top, and can be
-    // either side of the piece's own height - it is whether the car is standing
-    // on raised ground at all. `span.ground` is the ground under the car, and
-    // `minY` is the ground outside the edge: a car whose ground is well above
-    // the ground outside is on the hill and drives off, and one level with it is
-    // at the foot and is stopped.
+    // What tells the two apart is how high the ground under the car is, not how
+    // high the car is: `maxY` is the top of the lip, which is the ground on the
+    // hill. A car standing at or near that height is on the hill and drives off;
+    // one down at the street is at the foot and is stopped.
     //
     // A car in the air passes for the same reason, from the other side: once it
     // has driven out over the drop it is above the face of the cliff, and the
@@ -179,8 +176,8 @@ function blockerFor(x, z, heading, length, width, colliders, circles, span = nul
     // street again and the lip stops it like any wall.
     if (c.ledge && span) {
       if (span.over) continue;
-      const ground = span.ground;
-      if (ground !== undefined && ground >= c.minY + LEDGE_RISE) continue;
+      const at = groundAt(span, x, z);
+      if (at !== undefined && at >= c.maxY - LEDGE_GIVE) continue;
     }
     if (c.obb) {
       if (obbHitsObb(x, z, heading, halfL, halfW, c.x, c.z, c.heading, c.halfL, c.halfW)) return c;
@@ -220,9 +217,41 @@ export function blocked(x, z, radius, colliders, span = null) {
       if (!inRegion && insidePolygon(x, z, c.keepInside)) inRegion = true;
       continue;
     }
+    // The lip of a raised piece of ground, for a body on foot. A person standing
+    // on the hill is standing on the ground the lip reaches, and walks over it;
+    // one standing on the street is at the foot of the cliff, and the lip is a
+    // wall.
+    //
+    // Read from the ground under the body, not from where its feet are: a body
+    // in the middle of a jump has its feet most of a metre up in the air, and the
+    // low ends of the hill's edge are shorter than that. Read by the feet, a hop
+    // at the foot of the hill carried the body over the lip and put it down on
+    // ground a metre and a half higher than the jump could reach.
+    if (c.ledge && span) {
+      if (span.over) continue;
+      const at = groundAt(span, x, z);
+      if (at === undefined) {
+        // No ground to ask about: fall back to the body's own height, which is
+        // what a caller that only knows where it is can offer.
+        if (span.min >= c.maxY) continue;
+      } else if (at >= c.maxY - LEDGE_GIVE) {
+        // Already up on the hill: the lip is the ground it stands on.
+        continue;
+      } else if (span.reach !== undefined && c.maxY <= span.reach) {
+        // At the foot of the lip, and the lip is no higher than this body can
+        // get its feet - a kerb a jump clears, a low bank it hops onto. The top
+        // of the lip is the ground on the other side, so climbing it is climbing
+        // onto ground it can reach; that is not the case a jump was getting
+        // through sideways before, which was a metre-high lip with four metres
+        // of hill behind it.
+        continue;
+      } else {
+        return true;
+      }
+    }
     // A wall that stands below the body, or above its head, is not in the
     // way: what is in the way is a wall the body would have to go through.
-    if (span && c.minY !== undefined
+    if (span && c.minY !== undefined && !c.ledge
       && (span.max <= c.minY || span.min >= c.maxY)) continue;
     if (c.circle) {
       const px = x - c.x;
@@ -246,6 +275,18 @@ export function blocked(x, z, radius, colliders, span = null) {
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+// The height of the ground under a body, as a collider test needs it.
+//
+// A caller that knows the ground under the body as a function passes
+// `groundAt`, and it is asked at the spot being tested - the spot the body is
+// moving to, not the one it is leaving. One that only knows the height it is
+// standing at passes `ground`, and that is used as it is.
+function groundAt(span, x, z) {
+  if (!span) return undefined;
+  if (typeof span.groundAt === 'function') return span.groundAt(x, z);
+  return span.ground;
 }
 
 // A circle against an axis aligned box, in the box's own frame. The centre

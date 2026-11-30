@@ -185,7 +185,8 @@ The crowd reacts to traffic: it waits at the curb, hurries across when a car app
 | `src/game.js` | Loop, cameras, walking and driving, HUD |
 | `src/city.js` | Roads, pavements, colliders, lane and sidewalk networks, buildings |
 | `src/landform.js` | The pieces of ground: a ramp, a flat shelf, a slope through four corners. Each answers its height and draws itself |
-| `src/terrain.js` | Height, lean and material; how a car sits on its wheels |
+| `src/ground.js` | The ground: the shape of the land, and the surfaces laid on it - the roads, the pavements, the sand. One lookup answers how high the ground is and what it is made of, so the road a car drives on, the pavement a person stands on and the ground a building is founded in are the same number |
+| `src/terrain.js` | Which way the ground leans, and how a car sits on its four wheels |
 | `src/collision.js` | Circle and rectangle collision, the walkable region, height-aware colliders |
 | `src/spatial.js` | Spatial index: static colliders in a grid, moving ones on a list always checked |
 | `src/physics.js` | The one physics world, the one gravity, the collision groups |

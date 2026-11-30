@@ -46,7 +46,7 @@ function check(label, ok, detail = '') {
 // A heap of rubbish on the pavement, with the physics engine around it.
 function place(build, x = 0, z = 0, extra = {}) {
   const colliders = new ColliderList();
-  const props = createPropPhysics({ colliders, ground: () => 0 });
+  const props = createPropPhysics({ colliders, ground: () => WALK_TOP });
   const { group, collider, body } = build({ x, z, ...extra });
   group.position.set(x, WALK_TOP, z);
   if (extra.rot) group.rotation.y = extra.rot;
@@ -358,7 +358,7 @@ for (const [name, build] of [
   const colliders = new ColliderList();
   const props = createPropPhysics({
     colliders,
-    ground: () => 0,
+    ground: () => WALK_TOP,
     onLand: (entry) => landings.push(entry),
   });
   const built = buildLamp({ x: 0, z: 0 });
@@ -431,7 +431,7 @@ for (const [name, build] of [
   colliders.push(built.collider);
   check('the tree stops a car',
     vehicleBlocked(0, 0, 0, 4.45, 1.85, colliders, null));
-  const props = createPropPhysics({ colliders, ground: () => 0 });
+  const props = createPropPhysics({ colliders, ground: () => WALK_TOP });
   const treeEntry = { group: built.group, collider: built.collider, spec: built.body };
   props.register(treeEntry);
   check('nothing can throw a tree', props.knock(treeEntry, 0, 10) === null);}

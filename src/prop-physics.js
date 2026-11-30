@@ -19,7 +19,6 @@
 
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { WALK_TOP } from './config.js';
 import { GROUP, buildWalls, inGroup, physicsWorld } from './physics.js';
 
 // How long a prop may be in the air before it is stopped where it lies. It is
@@ -104,7 +103,7 @@ export function createPropPhysics({ colliders, ground, onLand = null }) {
   // The ground under a prop. The city has a hill, so the floor follows the
   // ground instead of being one flat plane.
   function floorAt(x, z) {
-    return WALK_TOP + ground(x, z);
+    return ground(x, z);
   }
 
   // A car has run into the prop. The first time it is thrown: it takes off

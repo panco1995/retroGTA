@@ -18,7 +18,8 @@ import { buildingHeight, createBuilding } from './building.js';
 import { insidePolygon } from './collision.js';
 import { buildDumpster, buildHydrant, buildLamp, buildTrash, buildTree } from './props.js';
 import { ColliderList } from './spatial.js';
-import { createTerrain, settleOnGround, surfaceAreas } from './terrain.js';
+import { createTerrain, settleOnGround } from './terrain.js';
+import { createGround, surfaceAreas, SURFACE_KINDS } from './ground.js';
 import { buildFeatureMeshes, createLandform, featuresFrom, flat, ramp, slope } from './landform.js';
 import { createVehicle } from './vehicle.js';
 
@@ -82,9 +83,6 @@ export function buildCity() {
   const knockables = [];
   const buildings = [];
   const roads = [];
-  // The ground types laid over the map: roads, pavements, and whatever the
-  // map itself names. terrain.js answers with these.
-  const surfaces = [];
   const stripes = [];
   // Sidewalk center lines. The crowd walks these and spawns on them.
   const walkways = [];
@@ -115,7 +113,7 @@ export function buildCity() {
     roads.push({ x, z, w, d });
     // A road is asphalt to drive on, and it is a rectangle, so the surface
     // query is a handful of comparisons rather than a point in a polygon.
-    surfaces.push({
+    ground.addArea({
       kind: 'asphalt',
       rect: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 },
     });
@@ -123,7 +121,7 @@ export function buildCity() {
 
   function addWalk(x, z, w, d) {
     box(w, WALK_TOP, d, walkMat, x, WALK_TOP / 2, z, { receive: true });
-    surfaces.push({
+    ground.addArea({
       kind: 'walk',
       rect: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 },
     });
@@ -134,8 +132,10 @@ export function buildCity() {
   function addHouse(opts) {
     const { x, z, w, d, face, shop, style, safehouse: isSafe } = opts;
     const height = buildingHeight(opts);
+    // A building stands on the ground, so its base is the ground's height.
+    const baseY = opts.baseY ?? ground.heightAt(x, z);
     const sign = style !== 'industrial' && shop ? SIGNS[shopCount++ % SIGNS.length] : null;
-    group.add(createBuilding({ ...opts, sign }));
+    group.add(createBuilding({ ...opts, baseY, sign }));
 
     const swap = face === 'east' || face === 'west';
     const hw = (swap ? d : w) / 2;
@@ -151,7 +151,7 @@ export function buildCity() {
       d: hd * 2,
       safehouse: !!isSafe,
       kind: style ?? 'house',
-      top: (opts.baseY ?? 0) + height,
+      top: baseY + height,
     });
 
     if (isSafe) {
@@ -236,7 +236,7 @@ export function buildCity() {
   // street frontage and the same building builder does the rest.
   function addPlacedBuilding(spec, style) {
     const { x, z, w, d, face, color } = spec;
-    const baseY = groundHeight(x, z);
+    const baseY = ground.heightAt(x, z);
     const house = createBuilding({
       ...spec,
       style,
@@ -296,7 +296,7 @@ export function buildCity() {
 
   function addDumpster(x, z, rot = 0) {
     const { group: dump, collider, body } = buildDumpster({ x, z, rot });
-    dump.position.y = WALK_TOP + groundHeight(x, z);
+    dump.position.y = ground.heightAt(x, z);
     group.add(dump);
     colliders.push(collider);
     if (body) knockables.push({ group: dump, collider, spec: body });
@@ -309,7 +309,7 @@ export function buildCity() {
     // The arm leans over the road, so the post turns to face it.
     const rot = Math.atan2(-dz / len, dx / len);
     const { group: lamp, collider, body, light, mesh } = buildLamp({ x, z, rot });
-    lamp.position.y = WALK_TOP + groundHeight(x, z);
+    lamp.position.y = ground.heightAt(x, z);
     group.add(lamp);
     colliders.push(collider);
     // A post is bolted down: it does not fly, it falls over, and the live
@@ -371,10 +371,20 @@ export function buildCity() {
   // The ground of the hill, as one thing that answers where it is high.
   const hill = createLandform(hillFeatures());
 
-  // The height of the ground, everywhere. The hill is the only ground that is
-  // not level; everything else is the flat of the island.
+  // The ground: the shape of the land, and the surfaces laid on it.
+  //
+  // The map's own surfaces and the sand go down before the city lays
+  // anything, so they are on top of it: a beach is drawn over the streets
+  // that run into it, and the map says what is underfoot.
+  const ground = createGround({ base: hill.heightAt });
+  for (const area of surfaceAreas(MAP.surfaces)) ground.addArea(area);
+  if (MAP.beach) ground.addArea({ kind: 'sand', ring: MAP.beach });
+
+  // The height of the land, before anything is laid on it. The roads and the
+  // pavements are drawn at this height plus their own lift, and everything
+  // that stands on the ground stands at the height the ground answers with.
   function groundHeight(x, z) {
-    return hill.heightAt(x, z);
+    return ground.baseAt(x, z);
   }
 
   // Whether a point is on the hill, for the roads and walks that must not be
@@ -495,7 +505,9 @@ export function buildCity() {
   //   opts.walk   draw a pavement either side
   //   opts.rails  draw parapets along the edges, for a bridge
   //   opts.strips draw the dashed centre line
-  function addStrip(points, width, lift, mat, opts = {}) {
+  function addStrip(points, width, mat, opts = {}) {
+    const kind = opts.kind ?? 'asphalt';
+    const lift = SURFACE_KINDS[kind].lift;
     const half = width / 2;
     // How far apart the cross sections are along the line. Close enough that a
     // bend or a slope is followed rather than cut across.
@@ -509,6 +521,18 @@ export function buildCity() {
       const frame = segmentFrame(x0, z0, x1, z1);
       const segLen = frame.len;
       const steps = Math.max(1, Math.ceil(segLen / STEP));
+      // The strip is a surface on the ground, so it is laid down as one: the
+      // ground under it is the road, and the road is what is on top.
+      ground.addArea({
+        kind,
+        box: {
+          x: frame.x,
+          z: frame.z,
+          halfL: segLen / 2,
+          halfW: half,
+          heading: frame.heading,
+        },
+      });
       const base = strip.positions.length / 3;
 
       for (let k = 0; k <= steps; k += 1) {
@@ -544,7 +568,7 @@ export function buildCity() {
           addStripSide(
             x0 + frame.px * off * side, z0 + frame.pz * off * side,
             x1 + frame.px * off * side, z1 + frame.pz * off * side,
-            frame, WALK, WALK_TOP, walkMat, 0xa3988c,
+            frame, WALK, walkMat, 0xa3988c,
           );
         }
       }
@@ -603,9 +627,21 @@ export function buildCity() {
 
   // One side of a strip: a pavement, laid along the same line, on the ground
   // under it rather than at the height of the road.
-  function addStripSide(x0, z0, x1, z1, frame, width, lift, mat, color) {
+  function addStripSide(x0, z0, x1, z1, frame, width, mat, color) {
+    const lift = SURFACE_KINDS.walk.lift;
     const steps = Math.max(1, Math.ceil(frame.len / 2));
     const half = width / 2;
+    // The pavement is a surface on the ground, so it is laid down as one.
+    ground.addArea({
+      kind: 'walk',
+      box: {
+        x: (x0 + x1) / 2,
+        z: (z0 + z1) / 2,
+        halfL: Math.hypot(x1 - x0, z1 - z0) / 2,
+        halfW: half,
+        heading: frame.heading,
+      },
+    });
     const positions = [];
     const indices = [];
     for (let k = 0; k <= steps; k += 1) {
@@ -646,12 +682,12 @@ export function buildCity() {
 
     // The ground of the hill itself, once, from the same description the height
     // comes from.
-    const ground = buildFeatureMeshes(hill.features, {
+    const hillMesh = buildFeatureMeshes(hill.features, {
       hill: new THREE.MeshStandardMaterial({ color: 0x3e3a34, roughness: 1, side: THREE.DoubleSide }),
       pad: solid(0x3e3a34, 1),
       ground: solid(0x3e3a34, 1),
     });
-    group.add(ground);
+    group.add(hillMesh);
     // The sides of the hill, as walls that only exist where the hill is above
     // the ground beside it.
     //
@@ -664,20 +700,38 @@ export function buildCity() {
     addHillSides(h);
 
     // The road and its pavements up the hill, and down the far side.
-    addStrip([[roadX, zLow], [roadX, zHigh]], half * 2, ROAD_TOP, asphaltMat, { color: 0x3a3d42 });
-    addStrip([[roadX, zNorth], [roadX, zNorth - taper]], half * 2, ROAD_TOP, asphaltMat, { color: 0x3a3d42 });
+    addStrip([[roadX, zLow], [roadX, zHigh]], half * 2, asphaltMat, { color: 0x3a3d42, kind: 'asphalt' });
+    addStrip([[roadX, zNorth], [roadX, zNorth - taper]], half * 2, asphaltMat, { color: 0x3a3d42, kind: 'asphalt' });
     for (const side of [-1, 1]) {
       const wx = roadX + side * walkOff;
-      addStrip([[wx, zLow], [wx, zHigh]], walkHalf * 2, WALK_TOP, walkMat, { color: 0xa3988c, strips: false });
-      addStrip([[wx, zNorth], [wx, zNorth - taper]], walkHalf * 2, WALK_TOP, walkMat, { color: 0xa3988c, strips: false });
+      addStrip([[wx, zLow], [wx, zHigh]], walkHalf * 2, walkMat, { color: 0xa3988c, strips: false, kind: 'walk' });
+      addStrip([[wx, zNorth], [wx, zNorth - taper]], walkHalf * 2, walkMat, { color: 0xa3988c, strips: false, kind: 'walk' });
     }
     // The cross road over the top. It is level, and only as long as the top
     // is: the arms beyond it fall away and are drawn as their own strips,
     // bent to the ground.
     box(hw * 2, 0.3, ROAD_W, asphaltMat, roadX, rise + ROAD_TOP - 0.15, h.zTop, { receive: true });
+    ground.addArea({
+      kind: 'asphalt',
+      rect: {
+        minX: roadX - hw,
+        maxX: roadX + hw,
+        minZ: h.zTop - ROAD_W / 2,
+        maxZ: h.zTop + ROAD_W / 2,
+      },
+    });
     for (const side of [-1, 1]) {
       const wz = h.zTop + side * walkOff;
       box(hw * 2, 0.2, WALK, walkMat, roadX, rise + WALK_TOP - 0.1, wz, { receive: true });
+      ground.addArea({
+        kind: 'walk',
+        rect: {
+          minX: roadX - hw,
+          maxX: roadX + hw,
+          minZ: wz - WALK / 2,
+          maxZ: wz + WALK / 2,
+        },
+      });
     }
 
     // Lane markings up the climb, laid on the surface that was just bent.
@@ -694,11 +748,11 @@ export function buildCity() {
       const armReach = side < 0 ? (h.west ?? taper) : taper;
       const x0 = roadX + side * half;
       const x1 = roadX + side * armReach;
-      addStrip([[x0, h.zTop], [x1, h.zTop]], ROAD_W, ROAD_TOP, asphaltMat, { color: 0x3a3d42 });
+      addStrip([[x0, h.zTop], [x1, h.zTop]], ROAD_W, asphaltMat, { color: 0x3a3d42, kind: 'asphalt' });
       for (const s2 of [-1, 1]) {
         addStrip(
           [[x0, h.zTop + s2 * walkOff], [x1, h.zTop + s2 * walkOff]],
-          WALK, WALK_TOP, walkMat, { color: 0xa3988c, strips: false },
+          WALK, walkMat, { color: 0xa3988c, strips: false, kind: 'walk' },
         );
       }
     }
@@ -961,14 +1015,14 @@ export function buildCity() {
 
   function addTree(x, z, scale = 1) {
     const { group: tree, collider } = buildTree({ x, z, scale });
-    tree.position.y = WALK_TOP + groundHeight(x, z);
+    tree.position.y = ground.heightAt(x, z);
     group.add(tree);
     colliders.push(collider);
   }
 
   function addHydrant(x, z) {
     const { group: hydrant, collider, body } = buildHydrant({ x, z });
-    hydrant.position.y = WALK_TOP + groundHeight(x, z);
+    hydrant.position.y = ground.heightAt(x, z);
     group.add(hydrant);
     colliders.push(collider);
     if (body) knockables.push({ group: hydrant, collider, spec: body });
@@ -976,7 +1030,7 @@ export function buildCity() {
 
   function addTrash(x, z) {
     const { group: trash, collider, body } = buildTrash({ x, z });
-    trash.position.y = WALK_TOP + groundHeight(x, z);
+    trash.position.y = ground.heightAt(x, z);
     group.add(trash);
     colliders.push(collider);
     if (body) knockables.push({ group: trash, collider, spec: body });
@@ -995,8 +1049,8 @@ export function buildCity() {
 
   function addBridge() {
     const spec = MAP.bridge;
-    const deck = addStrip(spec.points, spec.width, ROAD_TOP + 0.02, asphaltMat, {
-      rails: true, surface: ROAD_TOP + 0.02,
+    const deck = addStrip(spec.points, spec.width, asphaltMat, {
+      rails: true, surface: SURFACE_KINDS.deck.lift, kind: 'deck',
     });
     for (let i = 1; i < spec.points.length - 1; i++) {
       const [x, z] = spec.points[i];
@@ -1054,7 +1108,7 @@ export function buildCity() {
   }
   addHill();
   for (const road of MAP.diagonals ?? []) {
-    addStrip(road.points, road.width ?? ROAD_W, ROAD_TOP, asphaltMat, { walk: true });
+    addStrip(road.points, road.width ?? ROAD_W, asphaltMat, { walk: true, kind: 'asphalt' });
   }
   if (MAP.bridge) deck.push(...addBridge());
   commitStripes();
@@ -1062,13 +1116,8 @@ export function buildCity() {
   for (const store of MAP.stores ?? []) addStore(store);
   for (const landmark of MAP.landmarks ?? []) addLandmark(landmark);
   addShape(MAP.island, 0, 0x3e3a34);
-  if (MAP.beach) addShape(MAP.beach, 0.03, 0xc6b48a);
+  if (MAP.beach) addShape(MAP.beach, SURFACE_KINDS.sand.lift, 0xc6b48a);
   if (MAP.landing) addShape(MAP.landing, 0.02, 0x4a463c);
-  // The sand is ground like any other now, not just a colour laid on top: a
-  // car that drives onto it loses grip and bogs down. It goes to the front of
-  // the list, because a beach is drawn over everything the city laid down and
-  // the map says what is underfoot, not the rectangle a road happens to be.
-  if (MAP.beach) surfaces.unshift({ kind: 'sand', ring: MAP.beach });
   addWaterfront();
   addGate();
   addBounds();
@@ -1178,10 +1227,7 @@ export function buildCity() {
   // Surfaces named by the map are searched before the roads and pavements the
   // city laid itself, so a map can put a patch of sand over a corner of road
   // and have it win.
-  const terrain = createTerrain({
-    height: groundHeight,
-    kinds: [...surfaceAreas(MAP.surfaces), ...surfaces],
-  });
+  const terrain = createTerrain({ ground });
 
   // The cars were parked before the ground existed, so they were stood on a
   // height with their bodies level. A car parked on the hill would then sit

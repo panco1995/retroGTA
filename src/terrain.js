@@ -1,30 +1,20 @@
-// The ground, as something everything else can ask a question of.
+// The shape of the land, and how it leans.
 //
-// Until now the height of the world was a chain of ifs in city.js, and
-// everything that needed to know how high the ground was called it directly.
-// That worked while the only hill was one ramp and the rest of the island was
-// flat, but it leaves no room for the ground to have a *character*: sand is
-// not a different height from asphalt, it is a different surface, and a car
-// should feel it.
+// The ground itself - how high it is and what it is made of - is the ground
+// module's business: the land has a shape, and surfaces are laid on it, and
+// the two together make the height a thing stands on. See ground.js.
 //
-// So the ground is one object with three questions:
-//
-//   heightAt(x, z)   how high the ground is
-//   normalAt(x, z)   which way it leans
-//   surfaceAt(x, z)  all of the above, plus what it is made of
-//
-// The height comes from the map. The lean is worked out from the height by
-// sampling a little either side, whichever way the map is built, so a height
-// that is a height field, a hand written hill or a mesh all answer the same.
-// The surface comes from the map's polygons, and carries the grip and the
-// drag that a vehicle feels on it.
+// What is here is the lean: which way the ground tips at a point, worked out
+// by sampling a little either side, so that a height that is a height field, a
+// hand written hill or a mesh all answer the same. And how a car sits on it:
+// from its four wheels rather than from one sample in the middle, because a
+// car has four wheels that each touch the ground where they are.
 //
 // Everything is sampled at a fixed step rather than differentiated by hand:
 // the step is the width of a wheel's worth of ground, which is the scale a
 // vehicle actually leans over, and it smooths the seams where one piece of
 // the map meets the next.
 
-import { insidePolygon } from './collision.js';
 import { GRAVITY } from './physics.js';
 
 // How sharply the grade has to change before the car leaves the ground, in
@@ -60,46 +50,24 @@ const STEEP = 0.35;
 // sample is measuring the height function's own noise.
 const TAN_MIN = 0.15;
 
-// What each kind of ground is like to drive on.
+// What each kind of ground is like to drive on, and how high it sits above
+// the land underneath it, lives with the ground itself: see ground.js.
 //
-// `grip` scales how hard the car can steer and how much of a shove it takes
-// before it slides; `drag` is how much of the engine's push the surface eats,
-// with 1 being a dry road and 2 being sand that the wheels sink into. The
-// numbers are not physics, they are the feel of the surface, and they are
-// here so that adding a surface to a map is only a polygon and a name.
-export const SURFACE_KINDS = {
-  asphalt: { grip: 1, drag: 1 },
-  walk: { grip: 0.96, drag: 1.1 },
-  grass: { grip: 0.8, drag: 1.7 },
-  sand: { grip: 0.58, drag: 2.4 },
-  rock: { grip: 0.9, drag: 1.2 },
-  shallow: { grip: 0.45, drag: 3.2 },
-};
+// The terrain is the shape of the land and how it leans. The ground under it
+// is what is laid on that shape - the roads, the pavements - so the height
+// and the material both come from the ground, and all the terrain adds is the
+// lean.
 
-const FALLBACK = SURFACE_KINDS.asphalt;
-
-export function createTerrain({ height, kinds = [], fallback = 'asphalt' }) {
-  const base = fallback in SURFACE_KINDS ? fallback : 'asphalt';
-
-  // The kind of ground at a point. The areas are searched in the order the
-  // map lists them, so a small patch laid over a bigger one wins by being
-  // written after it. Roads and pavements are rectangles and are tested as
-  // rectangles, which is a handful of comparisons; anything else is a polygon.
-  function kindAt(x, z) {
-    for (let i = 0; i < kinds.length; i += 1) {
-      const area = kinds[i];
-      const r = area.rect;
-      if (r) {
-        if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) return area.kind;
-      } else if (area.ring && insidePolygon(x, z, area.ring)) {
-        return area.kind;
-      }
-    }
-    return base;
+export function createTerrain({ ground }) {
+  // How high the ground is at a point: the shape of the land, plus whatever
+  // surface is laid on it.
+  function heightAt(x, z) {
+    return ground.heightAt(x, z);
   }
 
-  function heightAt(x, z) {
-    return height(x, z);
+  // What the ground is made of at a point.
+  function kindAt(x, z) {
+    return ground.kindAt(x, z);
   }
 
   // Which way the ground leans, as a unit normal. A flat piece of ground is
@@ -136,17 +104,13 @@ export function createTerrain({ height, kinds = [], fallback = 'asphalt' }) {
   }
 
   // Height, lean and material, at once, so that a caller that needs all three
-  // only samples the map once each way.
+  // only samples the ground once each way.
   function surfaceAt(x, z, out = {}) {
-    out.height = heightAt(x, z);
+    ground.surfaceAt(x, z, out);
     normalAt(x, z, normal);
     out.nx = normal.x;
     out.ny = normal.y;
     out.nz = normal.z;
-    out.kind = kindAt(x, z);
-    const feel = SURFACE_KINDS[out.kind] ?? FALLBACK;
-    out.grip = feel.grip;
-    out.drag = feel.drag;
     return out;
   }
 
@@ -157,7 +121,7 @@ export function createTerrain({ height, kinds = [], fallback = 'asphalt' }) {
     return Math.sqrt(1 - normal.y * normal.y);
   }
 
-  return { heightAt, normalAt, surfaceAt, kindAt, slopeAt, kinds, base };
+  return { heightAt, normalAt, surfaceAt, kindAt, slopeAt, ground };
 }
 
 // The lean of a vehicle standing on the ground, as the two angles the mesh
@@ -405,20 +369,4 @@ export function settleOnGround(terrain, vehicle, dt = 0) {
     }
   }
   return vehicle.y;
-}
-
-// The list of ground types a map declares, turned into what createTerrain
-// wants. A map may name the polygons itself; anything it leaves unnamed is
-// still ground, it is just the default surface.
-export function surfaceAreas(spec = []) {
-  const out = [];
-  for (const area of spec) {
-    if (!area) continue;
-    if (area.rect && area.kind) {
-      out.push({ rect: area.rect, kind: area.kind });
-    } else if (area.ring && area.kind) {
-      out.push({ ring: area.ring, kind: area.kind });
-    }
-  }
-  return out;
 }

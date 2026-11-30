@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WALK_TOP, colorOf } from './config.js';
+import { colorOf } from './config.js';
 import { animateActor, createActor, setPose } from './actor.js';
 import { blocked, moveCircle, nearby } from './collision.js';
 import { releaseRagdoll } from './ragdoll.js';
@@ -550,7 +550,7 @@ export function createPedestrianCrowd({
     actor.x = slot.x;
     actor.z = slot.z;
     actor.heading = slot.heading;
-    actor.group.position.set(slot.x, WALK_TOP + world.ground(slot.x, slot.z), slot.z);
+    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
     actor.group.rotation.y = slot.heading;
   }
 
@@ -592,7 +592,7 @@ export function createPedestrianCrowd({
   // True when the point is inside the camera frustum. Spawning and despawning
   // only happen where this is false, so nothing pops in or out on screen.
   function visibleAt(x, z) {
-    focusPoint.set(x, WALK_TOP + world.ground(x, z) + 1.1, z);
+    focusPoint.set(x, world.ground(x, z) + 1.1, z);
     camPoint.copy(focusPoint).applyMatrix4(camera.matrixWorldInverse);
     if (camPoint.z > -0.2) return false;
     focusPoint.project(camera);
@@ -754,7 +754,7 @@ export function createPedestrianCrowd({
     actor.z = slot.z;
     actor.heading = slot.heading;
     actor.group.visible = true;
-    actor.group.position.set(slot.x, WALK_TOP + world.ground(slot.x, slot.z), slot.z);
+    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
     actor.group.rotation.y = slot.heading;
     // The actor may still be lying on the ground from an earlier hit.
     releaseRagdoll(actor);
@@ -789,7 +789,7 @@ export function createPedestrianCrowd({
     actor.x = slot.x;
     actor.z = slot.z;
     actor.heading = slot.heading;
-    actor.group.position.set(slot.x, WALK_TOP + world.ground(slot.x, slot.z), slot.z);
+    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
     actor.group.rotation.y = slot.heading;
     animateActor(actor, speed, time + slot.seed, dt);
   }

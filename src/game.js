@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { WALK_TOP } from './config.js';
 import { brickTexture } from './materials.js';
 import { createInput } from './input.js';
 import { createTouchPad, isTouch, onTouchPadChange, requestLandscape } from './touch.js';
@@ -139,7 +138,7 @@ export function createGame(canvas) {
   player.jumpV = 0;
   player.airborne = false;
   player.attack = 0;
-  player.group.position.set(spawn.x, WALK_TOP + world.ground(spawn.x, spawn.z), spawn.z);
+  player.group.position.set(spawn.x, world.ground(spawn.x, spawn.z), spawn.z);
   player.group.rotation.y = spawn.heading;
   scene.add(player.group);
 
@@ -154,7 +153,7 @@ export function createGame(canvas) {
     actor.path = spec.path;
     actor.index = 0;
     actor.dir = 1;
-    actor.group.position.set(spec.x, WALK_TOP + world.ground(spec.x, spec.z), spec.z);
+    actor.group.position.set(spec.x, world.ground(spec.x, spec.z), spec.z);
     actor.group.rotation.y = spec.heading;
     scene.add(actor.group);
     return actor;
@@ -331,7 +330,7 @@ export function createGame(canvas) {
     actor.x = x;
     actor.z = z;
     actor.heading = heading;
-    actor.group.position.set(x, WALK_TOP + world.ground(x, z), z);
+    actor.group.position.set(x, world.ground(x, z), z);
     actor.group.rotation.set(0, heading, 0);
   }
 
@@ -899,7 +898,7 @@ export function createGame(canvas) {
       if (!separateBody(slot, slot.radius || 0.36, null) || !slot.actor) continue;
       slot.actor.x = slot.x;
       slot.actor.z = slot.z;
-      slot.actor.group.position.set(slot.x, WALK_TOP + world.ground(slot.x, slot.z), slot.z);
+      slot.actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
     }
   }
 
@@ -944,7 +943,7 @@ export function createGame(canvas) {
     if (body.group) {
       body.group.position.set(
         x,
-        WALK_TOP + world.ground(x, z) + (body.jumpY || 0),
+        world.ground(x, z) + (body.jumpY || 0),
         z,
       );
     }
@@ -972,7 +971,7 @@ export function createGame(canvas) {
     actor.heading = body.heading;
     actor.group.position.set(
       body.x,
-      WALK_TOP + world.ground(body.x, body.z) + (body.jumpY || 0),
+      world.ground(body.x, body.z) + (body.jumpY || 0),
       body.z,
     );
     actor.group.rotation.y = body.heading;
@@ -1087,7 +1086,7 @@ export function createGame(canvas) {
               startRagdoll(actor, {
                 x: body.x,
                 z: body.z,
-                groundY: WALK_TOP + world.ground(body.x, body.z),
+                groundY: world.ground(body.x, body.z),
                 vx: body.hitVX,
                 vy: body.jumpV,
                 vz: body.hitVZ,
@@ -1319,7 +1318,7 @@ export function createGame(canvas) {
     player.x = spot.x;
     player.z = spot.z;
     player.heading = Math.atan2(vehicle.x - spot.x, vehicle.z - spot.z);
-    player.group.position.set(spot.x, WALK_TOP + world.ground(spot.x, spot.z), spot.z);
+    player.group.position.set(spot.x, world.ground(spot.x, spot.z), spot.z);
     player.group.rotation.set(0, player.heading, 0);
     setPose(player, 'stand');
     player.parts.leftLeg.visible = true;
@@ -1405,7 +1404,7 @@ export function createGame(canvas) {
     player.z = step.z;
     player.group.position.set(
       player.x,
-      WALK_TOP + world.ground(player.x, player.z) + player.jumpY,
+      world.ground(player.x, player.z) + player.jumpY,
       player.z,
     );
     animateActor(player, speed, time, dt);
@@ -1437,7 +1436,7 @@ export function createGame(canvas) {
     );
     player.x = step.x;
     player.z = step.z;
-    player.group.position.set(player.x, WALK_TOP + world.ground(player.x, player.z), player.z);
+    player.group.position.set(player.x, world.ground(player.x, player.z), player.z);
     player.heading = Math.atan2(dx, dz);
     player.group.rotation.y = player.heading;
     animateActor(player, speed, time, dt);
@@ -1615,7 +1614,7 @@ export function createGame(canvas) {
   function updatePeds(dt, time) {
     for (const ped of peds) {
       if (ped.dead || ped.down > 0 || ped.pose === 'getup') {
-        ped.group.position.set(ped.x, WALK_TOP + world.ground(ped.x, ped.z), ped.z);
+        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         if (!ped.dead && ped.down <= 0) animateActor(ped, 0, time, dt);
         continue;
@@ -1634,7 +1633,7 @@ export function createGame(canvas) {
         ped.x = next.x;
         ped.z = next.z;
         ped.heading = Math.atan2(ped.stunX, ped.stunZ);
-        ped.group.position.set(ped.x, WALK_TOP + world.ground(ped.x, ped.z), ped.z);
+        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         animateActor(ped, run, time + ped.x, dt);
         continue;
@@ -1657,7 +1656,7 @@ export function createGame(canvas) {
         ped.x = next.x;
         ped.z = next.z;
         ped.heading = Math.atan2(ax / len, az / len);
-        ped.group.position.set(ped.x, WALK_TOP + world.ground(ped.x, ped.z), ped.z);
+        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         animateActor(ped, run, time + ped.x, dt);
         continue;
@@ -1688,7 +1687,7 @@ export function createGame(canvas) {
       ped.x = next.x;
       ped.z = next.z;
       ped.heading = Math.atan2(dx, dz);
-      ped.group.position.set(ped.x, WALK_TOP + world.ground(ped.x, ped.z), ped.z);
+      ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
       ped.group.rotation.y = ped.heading;
       animateActor(ped, ped.speed, time + ped.x, dt);
     }
@@ -1762,7 +1761,7 @@ export function createGame(canvas) {
     } else if (view === 'first' && mode === 'foot') {
       // Eyes in the character's head: the camera looks where the mouse points.
       camera.up.set(0, 1, 0);
-      const eyeY = WALK_TOP + gy + player.jumpY + 1.62;
+      const eyeY = gy + player.jumpY + 1.62;
       camera.position.set(player.x, eyeY, player.z);
       camReady = true;
       const cp = Math.cos(pitch);

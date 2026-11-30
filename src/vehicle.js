@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { glow, solid } from './materials.js';
-import { ROAD_TOP } from './config.js';
 
 // One material for every wheel in the game: the tyre and the hub bake into a
 // single mesh with their colours in vertex attributes.
@@ -152,8 +151,11 @@ function addWheel(parent, x, y, z, front, scale = 1) {
   };
 }
 
+// How high a wheel hangs above the ground the car stands on. The road's own
+// height is part of the ground now, so the wheel rests on the surface rather
+// than on a road it might not be on.
 function wheelY(scale = 1) {
-  return ROAD_TOP + 0.34 * scale;
+  return 0.34 * scale;
 }
 
 function beam(parent, a, b, thickness, mat, color) {

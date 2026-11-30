@@ -72,13 +72,32 @@ export function inGroup(body, group, mask) {
 
 // The ground a body lands on.
 //
+// The ground is not flat, and there is a hill on the island: a body that lands
+// on a slope should lie along the slope, not lie flat and hover over one end
+// of it. So the plane is tilted to the ground's lean where the body fell.
+//
+// `normal` is the ground's own normal at that point. Without one the plane is
+// level, which is right wherever the ground is level.
+//
+// The plane is centred on the spot the body went down, so that the tilt pivots
+// there and the ground under the body is the ground it fell on.
+//
 // `group` and `mask` are what the ground can be touched by: a ground built for
 // the people who are falling is only solid to them, and one built for the
 // furniture only to that.
-export function buildGround(world, groundY, group = GROUP.bodyWorld, mask = GROUP.body | GROUP.all) {
+export function buildGround(world, x, z, groundY, normal = null, group = GROUP.bodyWorld, mask = GROUP.body | GROUP.all) {
   const ground = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-  ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-  ground.position.set(0, groundY, 0);
+  if (normal) {
+    // The face of a plane is its +Z, so this turns that into the ground's
+    // normal: the plane lies along the ground instead of across it.
+    ground.quaternion.setFromVectors(
+      new CANNON.Vec3(0, 0, 1),
+      new CANNON.Vec3(normal.x, normal.y, normal.z),
+    );
+  } else {
+    ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  }
+  ground.position.set(x, groundY, z);
   inGroup(ground, group, mask);
   world.addBody(ground);
   return ground;

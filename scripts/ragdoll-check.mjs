@@ -91,6 +91,35 @@ startRagdoll(walled, { x: 0, z: 0, groundY: 0, vx: 6, vy: 0, vz: 0, colliders: [
 tick(600);
 check('the wall stops the body', world(walled.hips).x < 1.5, `hips x ${world(walled.hips).x.toFixed(2)}`);
 
+// A body that goes down on a slope lies along the slope. The ground the
+// island has is not flat: the hill's road climbs, and a body that lands on
+// it should be on it, not hovering over one end of it.
+{
+  const lean = 0.15;
+  const groundAt = (x) => lean * x;
+  const normal = { x: -lean, y: 1, z: 0 };
+  const len = Math.hypot(normal.x, normal.y);
+  normal.x /= len;
+  normal.y /= len;
+  const onSlope = makeActor();
+  const handle = startRagdoll(onSlope, {
+    x: 0, z: 0, groundY: groundAt(0), normal, colliders: [],
+  });
+  tick(600);
+  let lowest = Infinity;
+  let lowestX = 0;
+  for (const body of handle.bodies) {
+    body.updateAABB();
+    if (body.aabb.lowerBound.y < lowest) {
+      lowest = body.aabb.lowerBound.y;
+      lowestX = body.position.x;
+    }
+  }
+  check('a body on a slope lies on the slope',
+    Math.abs(lowest - groundAt(lowestX)) < 0.1,
+    `the body is at ${lowest.toFixed(2)}, the ground under it at ${groundAt(lowestX).toFixed(2)}`);
+}
+
 // The character gets up from where it landed.
 const getting = makeActor();
 startRagdoll(getting, { x: 0, z: 0, groundY: 0, vx: 5, vy: 1, vz: 0, colliders: [] });

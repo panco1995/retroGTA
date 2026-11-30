@@ -132,9 +132,15 @@ export function startRagdoll(actor, opts = {}) {
     constraints.push(constraint);
   }
 
-  // The ground it lands on, and the walls it lands against.
+  // The ground it lands on, and the walls it lands against. The ground is the
+  // same ground everything else stands on: it is tilted to the ground's lean
+  // where the body went down, so a body that goes down on the hill lies along
+  // the hill instead of across it.
   const groundY = opts.groundY ?? 0;
-  statics.push(buildGround(world, groundY, GROUP.bodyWorld, GROUP.body | GROUP.all));
+  statics.push(buildGround(
+    world, opts.x ?? 0, opts.z ?? 0, groundY, opts.normal ?? null,
+    GROUP.bodyWorld, GROUP.body | GROUP.all,
+  ));
   statics.push(...buildWalls(
     world, opts.colliders, opts.x ?? 0, opts.z ?? 0, groundY,
     undefined, null, GROUP.bodyWorld, GROUP.body | GROUP.all,

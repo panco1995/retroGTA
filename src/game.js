@@ -1087,6 +1087,9 @@ export function createGame(canvas) {
                 x: body.x,
                 z: body.z,
                 groundY: world.ground(body.x, body.z),
+                // The ground the body falls onto is the ground everything
+                // else stands on, tilted the way the ground leans there.
+                normal: world.terrain.normalAt(body.x, body.z),
                 vx: body.hitVX,
                 vy: body.jumpV,
                 vz: body.hitVZ,

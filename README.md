@@ -31,7 +31,7 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **One physics world.** Everything that falls shares it: people knocked down and furniture thrown by a car. One gravity for the whole game. Anything given to the world falls, lands and hits what is nearby without being registered anywhere.
 
-**Knocked-down people really fall.** Each joint becomes a rigid body, the seams become constraints, and the pose it lands in is kept for the get up.
+**Knocked-down people really fall.** Each joint becomes a rigid body, the seams become constraints, and the pose it lands in is kept for the get up. The ground it lands on is the ground everything else stands on, tilted to the slope, so a body that goes down on the hill lies along it.
 
 **Pedestrians.** Hand-placed walkers from the map, plus a streamed crowd of 12 kinds that walks the sidewalk network, waits at curbs, dodges cars, chats and idles. They do not walk through each other or through parked cars.
 

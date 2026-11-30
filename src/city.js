@@ -476,9 +476,17 @@ export function buildCity() {
       group.add(mesh);
     }
 
-    // An edge running along Z, at a fixed x, from z0 to z1. `outside` is the
-    // ground beside the hill, which for all of these is the level of the street.
-    function edgeAlongZ(x, z0, z1, outside) {
+    // The ground beside the edge, which is what the wall stands on. It is
+    // read from the ground rather than assumed to be the level of the street:
+    // the street is level here, but another hill or a raised yard would not be.
+    function groundBeside(x, z, nx, nz) {
+      const one = groundHeight(x + nx * 2, z + nz * 2);
+      const other = groundHeight(x - nx * 2, z - nz * 2);
+      return Math.min(one, other);
+    }
+
+    // An edge running along Z, at a fixed x, from z0 to z1.
+    function edgeAlongZ(x, z0, z1) {
       const dir = Math.sign(z1 - z0) || 1;
       const len = Math.abs(z1 - z0);
       const steps = Math.max(1, Math.ceil(len / piece));
@@ -487,6 +495,7 @@ export function buildCity() {
         const b = z0 + dir * (len * (i + 1)) / steps;
         const mid = (a + b) / 2;
         const top = groundHeight(x, mid);
+        const outside = groundBeside(x, mid, 1, 0);
         if (top - outside < SIDE_MIN_HEIGHT) continue;
         colliders.push({
           obb: true,
@@ -503,7 +512,7 @@ export function buildCity() {
     }
 
     // An edge running along X, at a fixed z.
-    function edgeAlongX(z, x0, x1, outside) {
+    function edgeAlongX(z, x0, x1) {
       const dir = Math.sign(x1 - x0) || 1;
       const len = Math.abs(x1 - x0);
       const steps = Math.max(1, Math.ceil(len / piece));
@@ -512,6 +521,7 @@ export function buildCity() {
         const b = x0 + dir * (len * (i + 1)) / steps;
         const mid = (a + b) / 2;
         const top = groundHeight(mid, z);
+        const outside = groundBeside(mid, z, 0, 1);
         if (top - outside < SIDE_MIN_HEIGHT) continue;
         colliders.push({
           obb: true,
@@ -530,16 +540,16 @@ export function buildCity() {
     // The climb and the far slope: two sides each, running along Z.
     for (const side of [-1, 1]) {
       const x = roadX + side * hw;
-      edgeAlongZ(x, zLow, zHigh, 0);
-      edgeAlongZ(x, zNorth, zNorth - taper, 0);
+      edgeAlongZ(x, zLow, zHigh);
+      edgeAlongZ(x, zNorth, zNorth - taper);
     }
     // The two arms: two long sides each, running along X. Their ground falls
     // from the top to the street, so only the near end of each is a cliff.
     const armZ0 = h.zTop - ROAD_W / 2;
     const armZ1 = h.zTop + ROAD_W / 2;
     for (const z of [armZ0, armZ1]) {
-      edgeAlongX(z, roadX - hw, roadX - westReach, 0);
-      edgeAlongX(z, roadX + hw, roadX + taper, 0);
+      edgeAlongX(z, roadX - hw, roadX - westReach);
+      edgeAlongX(z, roadX + hw, roadX + taper);
     }
   }
 

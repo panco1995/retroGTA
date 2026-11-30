@@ -462,18 +462,20 @@ export function buildCity() {
     // How thin the wall is, either side of the line it follows.
     const thick = 0.35;
 
-    // The face of the cliff: the same box the collider is, so the wall you
-    // can see is exactly the wall you stop against.
-    function cliff(x, z, heading, length, from, to) {
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(thick, to - from, length),
-        hillMat,
+    // The face of the cliff.
+    //
+    // It follows the ground along the edge rather than standing as a row of
+    // boxes: a box for every four metres of a slope is a staircase, and the
+    // cliff on the side of the hill is not a flight of steps. The pieces all
+    // go into one mesh, so the whole cliff costs one draw call.
+    const faces = [];
+    function cliff(ax, az, bx, bz, from) {
+      faces.push(
+        ax, from, az,
+        bx, from, bz,
+        bx, groundHeight(bx, bz), bz,
+        ax, groundHeight(ax, az), az,
       );
-      mesh.position.set(x, (from + to) / 2, z);
-      mesh.rotation.y = heading;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
     }
 
     // The ground beside the edge, which is what the wall stands on. It is
@@ -507,7 +509,7 @@ export function buildCity() {
           minY: outside,
           maxY: top,
         });
-        cliff(x, mid, 0, Math.abs(b - a), outside, top);
+        cliff(x, a, x, b, outside);
       }
     }
 
@@ -533,7 +535,7 @@ export function buildCity() {
           minY: outside,
           maxY: top,
         });
-        cliff(mid, z, Math.PI / 2, Math.abs(b - a), outside, top);
+        cliff(a, z, b, z, outside);
       }
     }
 
@@ -551,6 +553,21 @@ export function buildCity() {
       edgeAlongX(z, roadX - hw, roadX - westReach);
       edgeAlongX(z, roadX + hw, roadX + taper);
     }
+
+    if (!faces.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(faces, 3));
+    const indices = [];
+    for (let i = 0; i < faces.length / 12; i += 1) {
+      const a = i * 4;
+      indices.push(a, a + 1, a + 2, a, a + 2, a + 3);
+    }
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, hillMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
 
   // A piece of edge lower than this above the ground beside it is not a cliff:

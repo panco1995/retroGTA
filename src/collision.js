@@ -83,6 +83,13 @@ export function obbHitsObb(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, b
 //
 // The normal points from `a` towards `b`, so moving `b` along `normal * depth`
 // (and `a` back along `-normal * depth`, weighted by mass) separates them.
+//
+// The contact point is the middle of the stretch of the separating axis that
+// both boxes cover - where the two skins actually meet. It matters: a force
+// applied there turns each box about its own centre by however far the point is
+// off to one side, and a T-bone hit on the front door and one on the back door
+// are the same push at different places, which is the whole difference between
+// a car that swings one way and one that swings the other.
 export function obbContact(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, bHalfL, bHalfW, out = {}) {
   const afx = Math.sin(aHeading);
   const afz = Math.cos(aHeading);
@@ -98,14 +105,17 @@ export function obbContact(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, b
   let best = Infinity;
   let nx = 0;
   let nz = 0;
+  let contactX = 0;
+  let contactZ = 0;
   for (let i = 0; i < 4; i += 1) {
     const axisX = axes[i][0];
     const axisZ = axes[i][1];
     const dist = dx * axisX + dz * axisZ;
-    const reach = Math.abs(afx * axisX + afz * axisZ) * aHalfL
-      + Math.abs(arx * axisX + arz * axisZ) * aHalfW
-      + Math.abs(bfx * axisX + bfz * axisZ) * bHalfL
+    const reachA = Math.abs(afx * axisX + afz * axisZ) * aHalfL
+      + Math.abs(arx * axisX + arz * axisZ) * aHalfW;
+    const reachB = Math.abs(bfx * axisX + bfz * axisZ) * bHalfL
       + Math.abs(brx * axisX + brz * axisZ) * bHalfW;
+    const reach = reachA + reachB;
     if (Math.abs(dist) >= reach) return null;
     const depth = reach - Math.abs(dist);
     if (depth < best) {
@@ -113,12 +123,31 @@ export function obbContact(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, b
       const sign = dist < 0 ? -1 : 1;
       nx = axisX * sign;
       nz = axisZ * sign;
+      // The contact point, as a full two-dimensional position.
+      //
+      // Along the normal it is where the two skins meet, so it lies on the
+      // bounding planes rather than at either centre. Across the normal it is
+      // where the two boxes meet side to side - the middle of the stretch they
+      // both cover - which is what makes a hit on the front door different from
+      // one on the back door.
+      //
+      // A point taken only along the normal would lie on the line between the
+      // two centres, and a force through both centres turns neither car: that
+      // was the bug that made a T-bone on the doors not turn the car at all.
+      const tx = -nz;
+      const tz = nx;
+      const across = dx * tx + dz * tz;
+      const meet = (dist - reachB + reachA) / 2;
+      contactX = ax + axisX * meet + tx * (across / 2);
+      contactZ = az + axisZ * meet + tz * (across / 2);
     }
   }
   if (!out) return { nx, nz, depth: best };
   out.nx = nx;
   out.nz = nz;
   out.depth = best;
+  out.cx = contactX;
+  out.cz = contactZ;
   return out;
 }
 

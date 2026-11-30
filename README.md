@@ -47,7 +47,7 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Cars that are different under the foot.** Every type has its own mass, engine, top speed, reverse, brakes and inertia: a sports car pulls twice as hard as a van and tops out half again as fast, and a bus takes eleven hatchbacks' weight and turns like it. The numbers are in one table, `VEHICLE_PROPERTIES`, so a new car is a row.
 
-**Crashes that behave.** Two cars meeting push each other apart by the depth they overlap, so neither ends up inside the other, and they exchange an impulse at the point they met: a head-on hit sends them both backwards without turning either, and one that lands off centre swings both cars round it. What each car gets is its share, set by its weight and its inertia, so a bus shoves a hatchback aside and is barely slowed by it.
+**Crashes that behave, and know where they hit.** Two cars meeting push each other apart by the depth they overlap, so neither ends up inside the other, and they exchange an impulse at the point where their skins meet. That point is what turns them: square on the flank the push runs through the target's centre and it is only shoved; on the front door it swings one way and on the back door the other. What each car gets is its share, set by its weight and its inertia, so a bus shoves a hatchback aside and is barely slowed by it. A car in the way is driven into, not treated as a wall that stops you short of it: the collision needs the two to overlap before it can push them apart. The collision lives in `crash.js`, which the checks run as well, so what is tested is what the game does.
 
 ## Run
 
@@ -198,7 +198,8 @@ The crowd reacts to traffic: it waits at the curb, hurries across when a car app
 | `src/ground.js` | The ground: the shape of the land, and the surfaces laid on it - the roads, the pavements, the sand. One lookup answers how high the ground is and what it is made of, so the road a car drives on, the pavement a person stands on and the ground a building is founded in are the same number |
 | `src/terrain.js` | Which way the ground leans, how a car sits on its four wheels, and the lean the body takes on the ground or in the air |
 | `src/footing.js` | How a body that stands on the ground follows it: gravity, when the ground lets go of it, and the step down a kerb. One rule for cars and for people |
-| `src/collision.js` | Circle and rectangle collision, the walkable region, height-aware colliders |
+| `src/collision.js` | Circle and rectangle collision, the walkable region, height-aware colliders, and where two boxes touch |
+| `src/crash.js` | What happens when two cars meet: push apart, exchange an impulse where they touched, turn both |
 | `src/spatial.js` | Spatial index: static colliders in a grid, moving ones on a list always checked |
 | `src/physics.js` | The one physics world, the one gravity, the collision groups |
 | `src/prop-physics.js` | Street furniture thrown by a car: how it flies, lands, blocks the road it lands on |

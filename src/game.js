@@ -18,6 +18,7 @@ import { createMinimap } from './minimap.js';
 import { createPedestrianCrowd } from './npc.js';
 import { createPropPhysics } from './prop-physics.js';
 import { settleOnGround } from './terrain.js';
+import { collideCars, contactMemory } from './crash.js';
 import { placePerson } from './footing.js';
 import { GRAVITY } from './physics.js';
 import { releaseRagdoll, startRagdoll, stepPhysics, stepRagdolls } from './ragdoll.js';
@@ -737,14 +738,9 @@ export function createGame(canvas) {
     return null;
   }
 
-  // Momentum transfer when the player's car runs into another car: the hit car
-  // is shoved by the closing speed and mass ratio, and the player's car loses
-  // speed in proportion to how heavy the other car is.
   // A car the player has run into. It is the same collision as any other two
-  // cars, so it goes through the same code: push apart, exchange an impulse at
-  // the corner they met at, turn both. What is particular to the player is that
-  // their speed belongs to the wheel, so `applyBounce` and `spinVehicle` give
-  // them their share as a change of speed and a nudge of the nose.
+  // cars, so it goes through the same code: push apart, exchange an impulse
+  // where they met, turn both.
   function impactVehicle(other, dt) {
     bounceVehicles(hero, other, dt);
   }
@@ -759,172 +755,45 @@ export function createGame(canvas) {
     return [vehicle.knockVX || 0, vehicle.knockVZ || 0];
   }
 
-  // Apply a velocity change to any kind of car: the hero and traffic only
-  // travel along their heading, free cars keep a world-space knock velocity.
-  function applyBounce(vehicle, ix, iz) {
-    const fx = Math.sin(vehicle.heading);
-    const fz = Math.cos(vehicle.heading);
-    const along = ix * fx + iz * fz;
-    if (vehicle === hero && mode === 'drive') {
-      vehicle.speed += along;
-    } else if (vehicle.traffic) {
-      vehicle.speed = THREE.MathUtils.clamp(vehicle.speed + along, 0, 14);
-      vehicle.shoveX = THREE.MathUtils.clamp(
-        vehicle.shoveX + (ix - fx * along) * 0.12, -1.2, 1.2,
-      );
-      vehicle.shoveZ = THREE.MathUtils.clamp(
-        vehicle.shoveZ + (iz - fz * along) * 0.12, -1.2, 1.2,
-      );
-    } else {
-      vehicle.knockVX += ix;
-      vehicle.knockVZ += iz;
-    }
-    const jolt = Math.hypot(ix, iz) * 0.018;
-    if (jolt > 0.01) {
-      vehicle.bounce = Math.max(vehicle.bounce, Math.min(0.18, jolt));
-    }
-  }
-
-  // Two cars that touch: push them apart, and exchange momentum where they met.
+  // Two cars that touch: push them apart and exchange momentum where they met.
   //
-  // This used to compare the two speeds along the line between their centres and
-  // add a share of the closing speed to each. Three things were wrong with that,
-  // and all three showed up as soon as two cars met:
-  //
-  //   - nothing moved them apart, so for the frame or two the code took to react
-  //     they were inside each other, and a car pushed into a parked one could
-  //     end up several tenths of a metre through it;
-  //   - the line between the centres is not the line of contact. Two cars
-  //     meeting corner to corner were pushed along a line neither of their sides
-  //     lay on;
-  //   - nothing turned them. A car hit on its corner should swing round it, and
-  //     instead it was given a spin rate by hand, so it pirouetted on the spot.
-  //
-  // What is here is a collision between two bodies that have mass and a moment
-  // of inertia. The contact gives a normal and a depth; the depth pushes them
-  // apart in proportion to how light each one is, and the normal carries an
-  // impulse that changes both their speeds and, because it is applied at the
-  // point they met rather than at their middles, turns them both.
-  //
-  // The impulse is given once per contact, not once per frame. Two cars still
-  // touching the frame after they met are separating, and an impulse every frame
-  // of a long scrape spun them round and round - a car with its nose against
-  // another's flank went round by more than a full turn.
-  const RESTITUTION = 0.12;
-  const contact = { nx: 0, nz: 0, depth: 0 };
+  // The collision itself lives in `crash.js`, so that the game and the checks run
+  // the same code rather than two copies of it - the copies drifted, and twice
+  // the checks passed a case the game got wrong. What belongs here is what is
+  // particular to this game's cars: which of them is driven, how a car being
+  // driven takes a push, and how a traffic car keeps to its lane afterwards.
+  const recent = contactMemory();
   function bounceVehicles(a, b, dt) {
-    if (!obbContact(
-      a.x, a.z, a.heading, a.length / 2, a.width / 2,
-      b.x, b.z, b.heading, b.length / 2, b.width / 2,
-      contact,
-    )) {
-      // Apart again: the next touch is a new one and gets its own impulse.
-      releaseContact(a, b);
-      return;
+    recent.time = elapsed;
+    const driven = (v) => v.traffic || (v === hero && mode === 'drive');
+    const aDriven = driven(a);
+    const bDriven = driven(b);
+    // Where each car was, so a traffic car's displacement can become the offset
+    // from its lane that it eases back out of.
+    const wasA = { x: a.x, z: a.z };
+    const wasB = { x: b.x, z: b.z };
+    const hit = collideCars(recent, a, aDriven, b, bDriven);
+    if (!hit) return undefined;
+    // A traffic car does not leave its lane: the push it took is kept as an
+    // offset from its lane that it eases out of, and its heading comes back
+    // from the lane rather than from the hit.
+    for (const [v, isDriven, was] of [[a, aDriven, wasA], [b, bDriven, wasB]]) {
+      if (!isDriven || !v.traffic) continue;
+      v.shoveX = THREE.MathUtils.clamp(v.shoveX + (v.x - was.x), -1.2, 1.2);
+      v.shoveZ = THREE.MathUtils.clamp(v.shoveZ + (v.z - was.z), -1.2, 1.2);
+      v.shoveYaw = THREE.MathUtils.clamp(v.shoveYaw + (v.knockSpin || 0) * dt * 0.3, -0.28, 0.28);
+      v.knockSpin = 0;
+      v.x = was.x;
+      v.z = was.z;
     }
-
-    const { nx, nz, depth } = contact;
-
-    // Out of each other first, so that neither is left inside the other while
-    // the impulse is worked out. A heavier car gives less ground. This runs
-    // every frame of a contact, because it is what keeps them apart.
-    const shareA = b.mass / (a.mass + b.mass);
-    const shareB = a.mass / (a.mass + b.mass);
-    moveApart(a, -nx * depth * shareA, -nz * depth * shareA);
-    moveApart(b, nx * depth * shareB, nz * depth * shareB);
-
-    if (touching(a, b)) return;
-    rememberContact(a, b);
-
-    // Where the impulse lands, as an offset from each car's own centre. That
-    // offset crossed with the normal is the lever that turns the car: a force
-    // through the middle of a car does not turn it, and one landing on a corner
-    // does.
-    const contactX = (a.x + b.x) / 2;
-    const contactZ = (a.z + b.z) / 2;
-    const leverA = (contactX - a.x) * nz - (contactZ - a.z) * nx;
-    const leverB = (contactX - b.x) * nz - (contactZ - b.z) * nx;
-
-    const [avx, avz] = vehicleVelocity(a);
-    const [bvx, bvz] = vehicleVelocity(b);
-    // The normal points from a towards b, so the two are closing when a is
-    // moving along it faster than b is.
-    const closing = (avx - bvx) * nx + (avz - bvz) * nz;
-    if (closing <= 0) return;
-
-    // The impulse two bodies exchange along a normal, with each one's resistance
-    // to being spun by a force off its centre: `1/m + (r x n)^2 / I`.
-    const spinA = leverA * leverA / Math.max(0.2, a.inertia);
-    const spinB = leverB * leverB / Math.max(0.2, b.inertia);
-    const j = ((1 + RESTITUTION) * closing)
-      / (1 / a.mass + 1 / b.mass + spinA + spinB);
-
-    // a is pushed back along the normal, b forward along it; `applyBounce` puts
-    // it into whichever kind of body each car is.
-    applyBounce(a, -nx * j / a.mass, -nz * j / a.mass);
-    applyBounce(b, nx * j / b.mass, nz * j / b.mass);
-
-    // And the turn, which is the impulse working about each car's own centre.
-    spinVehicle(a, leverA * j / Math.max(0.2, a.inertia), dt);
-    spinVehicle(b, -leverB * j / Math.max(0.2, b.inertia), dt);
-  }
-
-  // The pairs that have already exchanged an impulse and have not yet come
-  // apart. A pair is remembered for a second at most, so a scrape that lasts
-  // longer than that gets a second impulse rather than none at all.
-  const recentContacts = new Map();
-  const CONTACT_MEMORY = 1;
-  function pairKey(a, b) {
-    return a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
-  }
-  function touching(a, b) {
-    const at = recentContacts.get(pairKey(a, b));
-    return at !== undefined && elapsed - at < CONTACT_MEMORY;
-  }
-  function rememberContact(a, b) {
-    recentContacts.set(pairKey(a, b), elapsed);
-  }
-  function releaseContact(a, b) {
-    recentContacts.delete(pairKey(a, b));
-  }
-
-  // Shoves a car a little, without changing where it is pointing, and leaves the
-  // rest to the ground and the walls. The driven car is put back on the road it
-  // is on; a parked one slides; a traffic car keeps to its lane and takes the
-  // shove as an offset it eases out of.
-  function moveApart(vehicle, ix, iz) {
-    if (vehicle === hero && mode === 'drive') {
-      vehicle.x += ix;
-      vehicle.z += iz;
-      vehicle.collider();
-      return;
+    if (hit.impulse > 0) {
+      const jolt = Math.min(0.18, hit.impulse * 0.006);
+      if (jolt > 0.01) {
+        a.bounce = Math.max(a.bounce, jolt);
+        b.bounce = Math.max(b.bounce, jolt);
+      }
     }
-    if (vehicle.traffic) {
-      vehicle.shoveX = THREE.MathUtils.clamp(vehicle.shoveX + ix, -1.2, 1.2);
-      vehicle.shoveZ = THREE.MathUtils.clamp(vehicle.shoveZ + iz, -1.2, 1.2);
-      return;
-    }
-    vehicle.x += ix;
-    vehicle.z += iz;
-    vehicle.collider();
-  }
-
-  // Turns a car about its own centre, at a rate in radians per second.
-  //
-  // A car the player is driving is not turned by a crash: the wheel is theirs,
-  // and a hit that spun it would take the steering away. It gets a nudge instead,
-  // which the wheel steers back out of - enough to feel, not enough to fight.
-  function spinVehicle(vehicle, rate, dt) {
-    if (!rate) return;
-    if (vehicle === hero && mode === 'drive') {
-      vehicle.heading += rate * dt * 0.35;
-      return;
-    }
-    if (vehicle.traffic) {
-      vehicle.shoveYaw = THREE.MathUtils.clamp(vehicle.shoveYaw + rate * dt * 0.3, -0.28, 0.28);
-      return;
-    }
-    vehicle.knockSpin = THREE.MathUtils.clamp((vehicle.knockSpin || 0) + rate, -3.5, 3.5);
+    return hit;
   }
 
   // Parked and free cars slide from an impact, slowing on friction and
@@ -959,13 +828,24 @@ export function createGame(canvas) {
       vehicle.heading += spin * dt;
 
       // The move is one axis at a time, so a car that is stopped by something
-      // slides along it rather than stopping dead. Each axis that is blocked is
-      // then separated, so nothing is left overlapping.
+      // slides along it rather than stopping dead.
+      //
+      // A car in the way is not a wall here either: it is met, not stopped
+      // short of, so that the collision between the two has something
+      // overlapping to work on.
       const steps = [[vx * dt, 0], [0, vz * dt]];
       for (const [sx, sz] of steps) {
         if (sx === 0 && sz === 0) continue;
         const nx = vehicle.x + sx;
         const nz = vehicle.z + sz;
+        const other = hitVehicleAt(vehicle, nx, nz);
+        if (other) {
+          vehicle.x = nx;
+          vehicle.z = nz;
+          vehicle.collider();
+          bounceVehicles(vehicle, other, dt);
+          continue;
+        }
         const block = vehicleBlockedBy(
           nx, nz, vehicle.heading, vehicle.length, vehicle.width, knockCols, null,
         );
@@ -974,21 +854,16 @@ export function createGame(canvas) {
           vehicle.z = nz;
           continue;
         }
-        const other = hitVehicleAt(vehicle, nx, nz);
-        if (other) {
-          bounceVehicles(vehicle, other, dt);
+        const keep = smashProp(vehicle, block, dt, nx, nz);
+        if (keep === null) {
+          if (sx) vehicle.knockVX = -vx * 0.25;
+          if (sz) vehicle.knockVZ = -vz * 0.25;
+          vehicle.bounce = Math.max(vehicle.bounce, 0.06);
         } else {
-          const keep = smashProp(vehicle, block, dt, nx, nz);
-          if (keep === null) {
-            if (sx) vehicle.knockVX = -vx * 0.25;
-            if (sz) vehicle.knockVZ = -vz * 0.25;
-            vehicle.bounce = Math.max(vehicle.bounce, 0.06);
-          } else {
-            vehicle.x = nx;
-            vehicle.z = nz;
-            if (sx) vehicle.knockVX *= keep;
-            if (sz) vehicle.knockVZ *= keep;
-          }
+          vehicle.x = nx;
+          vehicle.z = nz;
+          if (sx) vehicle.knockVX *= keep;
+          if (sz) vehicle.knockVZ *= keep;
         }
       }
 
@@ -1802,12 +1677,29 @@ export function createGame(canvas) {
     const vz = Math.cos(hero.heading) * hero.speed;
     const nx = hero.x + vx * dt;
     const nz = hero.z + vz * dt;
-    let hitCar = null;
-    const blockX = carBlocker(hero, nx, hero.z);
-    if (!blockX) hero.x = nx;
-    else {
-      hitCar = hitVehicleAt(hero, nx, hero.z);
-      if (!hitCar) {
+
+    // Another car is not a wall.
+    //
+    // A building or a wall stops the car where it is: it does not move into the
+    // wall at all, and driving at one is driving into something that will not
+    // give. A car is not that. It is a body with mass, and the way it responds
+    // is to be pushed and to push back - which the collision does, but only
+    // once the two overlap. Stopped short of touching by the same test that
+    // stops a car at a wall, the two never overlapped, the collision never ran,
+    // and a car driven into another simply stopped dead against it: no shove,
+    // no turn, and a car that felt like a kerb.
+    //
+    // So a car that is in the way is let through here, and the collision takes
+    // it from there: the depth of the overlap pushes both apart and the impulse
+    // sends them their separate ways.
+    const carAheadX = hitVehicleAt(hero, nx, hero.z);
+    if (carAheadX) {
+      hero.x = nx;
+    } else {
+      const blockX = carBlocker(hero, nx, hero.z);
+      if (!blockX) {
+        hero.x = nx;
+      } else {
         const keep = smashProp(hero, blockX, dt, nx, hero.z);
         if (keep === null) {
           hero.speed *= -0.22;
@@ -1820,12 +1712,20 @@ export function createGame(canvas) {
         }
       }
     }
-    const blockZ = carBlocker(hero, hero.x, nz);
-    if (!blockZ) hero.z = nz;
-    else {
-      const car = hitVehicleAt(hero, hero.x, nz);
-      if (car) hitCar = car;
-      else if (!hitCar) {
+
+    // The same for the way across. `hitVehicleAt` is asked at the spot the car
+    // is about to be in, before the wall test, so a car in the way is met and
+    // not stopped short of.
+    let hitCar = null;
+    const carAheadZ = hitVehicleAt(hero, hero.x, nz);
+    if (carAheadZ) {
+      hitCar = carAheadZ;
+      hero.z = nz;
+    } else {
+      const blockZ = carBlocker(hero, hero.x, nz);
+      if (!blockZ) {
+        hero.z = nz;
+      } else {
         const keep = smashProp(hero, blockZ, dt, hero.x, nz);
         if (keep === null) {
           hero.speed *= -0.22;
@@ -1837,7 +1737,12 @@ export function createGame(canvas) {
         }
       }
     }
-    if (hitCar) impactVehicle(hitCar, dt);
+    // Whatever it ran into on the way, the collision is the same one.
+    if (!hitCar) hitCar = carAheadX || carAheadZ;
+    if (hitCar) {
+      hero.collider();
+      impactVehicle(hitCar, dt);
+    }
     hero.collider();
 
     settleOnGround(world.terrain, hero, dt);

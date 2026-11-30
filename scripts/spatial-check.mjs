@@ -145,4 +145,19 @@ if (blocked(wedged.x, wedged.z, R, wall)) {
   console.log('a body inside a wall stayed inside', wedged.x.toFixed(3), wedged.z.toFixed(3));
 }
 
+// A round obstacle has to be slid round, not walked into. The contact with a
+// circle pointed at its middle, so the slide pushed the body further in and
+// it stopped dead against a lamp post instead of going round it.
+const post = new ColliderList();
+post.push({ circle: true, x: 0.3, z: 0, radius: 0.2 });
+const round = moveCircle(0, 0.5, 0, -0.1, R, post);
+if (blocked(round.x, round.z, R, post)) {
+  mismatches += 1;
+  console.log('a body slid into the post', round.x.toFixed(3), round.z.toFixed(3));
+}
+if (round.x > 0 || Math.abs(round.z - 0.5) < 1e-6) {
+  mismatches += 1;
+  console.log('a body did not slide round the post', round.x.toFixed(3), round.z.toFixed(3));
+}
+
 if (mismatches > 0) process.exit(1);

@@ -239,8 +239,12 @@ function boxContact(x, z, radius, minX, maxX, minZ, maxZ) {
 // far it has to move to get out. Null when the two do not touch.
 export function circleContact(x, z, radius, c) {
   if (c.circle) {
-    const dx = c.x - x;
-    const dz = c.z - z;
+    // Away from the middle of the circle, like a box: the normal says which
+    // way the body has to go to get clear of it. Pointing it the other way -
+    // at the middle - pushed the body further in, so walking into a lamp post
+    // or a hydrant stopped the body dead instead of sliding round it.
+    const dx = x - c.x;
+    const dz = z - c.z;
     const d = Math.hypot(dx, dz);
     const reach = radius + c.radius;
     if (d >= reach) return null;
@@ -301,6 +305,13 @@ export function moveCircle(x, z, dx, dz, radius, colliders) {
     const sx = nx + hit.nx * hit.depth;
     const sz = nz + hit.nz * hit.depth;
     if (!blocked(sx, sz, radius, colliders)) return { x: sx, z: sz };
+    // The slide put the body exactly where it touches, and a body that is
+    // exactly touching is a body that is still touching - the last bit of the
+    // step is lost to the arithmetic. Try again, a hair further out.
+    const out = hit.depth + 1e-9;
+    const ax = nx + hit.nx * out;
+    const az = nz + hit.nz * out;
+    if (!blocked(ax, az, radius, colliders)) return { x: ax, z: az };
   }
 
   // A corner, or a surface the slide cannot reach: take whichever axis is
@@ -314,6 +325,10 @@ export function moveCircle(x, z, dx, dz, radius, colliders) {
     const ex = x + stuck.nx * stuck.depth;
     const ez = z + stuck.nz * stuck.depth;
     if (!blocked(ex, ez, radius, colliders)) return { x: ex, z: ez };
+    const out = stuck.depth + 1e-9;
+    const ax = x + stuck.nx * out;
+    const az = z + stuck.nz * out;
+    if (!blocked(ax, az, radius, colliders)) return { x: ax, z: az };
   }
   return { x, z };
 }

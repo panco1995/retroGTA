@@ -183,10 +183,13 @@ const ramp = terrainOver((x, z) => z * RISE);
 
   // Near the foot, the ground on the hill is level with the street, so there
   // is no wall to stop anything: that is a kerb, not a cliff.
+  //
+  // It is read on the west side of the climb, which is the same cliff with
+  // nothing else near it.
   const footZ = -8;
   const footY = city.terrain.heightAt(h.roadX, footZ);
   check('the foot of the climb is not walled off',
-    !blocked(edge + 1.2, footZ, footY),
+    !blocked(h.roadX - hw - 1.2, footZ, footY),
     `at z ${footZ}, y ${footY.toFixed(2)}`);
 
   // The hill is a solid mass of ground, not a viaduct: its sides are earth all
@@ -202,6 +205,82 @@ const ramp = terrainOver((x, z) => z * RISE);
     && r.x - r.w / 2 < edge && r.x + r.w / 2 > edge);
   check('no road runs across the hill’s edge, so no wall closes one',
     crossing.length === 0, `${crossing.length} roads cross it`);
+}
+
+// The safehouse.
+//
+// It stands on the flat ground at the foot of the hill, with its front on the
+// other side from the slope, so its steps are on the ground and the hill is
+// behind it.
+//
+// It used to stand on a shelf of its own - a flat sheet with no sides, at a
+// height worked out from a straight line between the two ends of the climb -
+// so the house hung in the air with a gap under it, and its steps hung over
+// the slope.
+{
+  const { buildCity } = await import('../src/city.js');
+  const { buildingHeight } = await import('../src/building.js');
+  const { moveCircle } = await import('../src/collision.js');
+  const { MAP } = await import('../src/config.js');
+  const city = buildCity();
+  const h = MAP.hill;
+  const house = city.buildings.find((b) => b.safehouse);
+  const door = city.safehouse;
+
+  // The house stands on the ground under it, with no gap under it.
+  const base = house.top - buildingHeight(MAP.safehouse);
+  const ground = city.terrain.heightAt(house.x, house.z);
+  check('the safehouse stands on the ground', Math.abs(base - ground) < 0.02,
+    `base ${base.toFixed(2)}, ground ${ground.toFixed(2)}`);
+
+  // The ground under the house is level, so it is not dug into the hill on
+  // one side and left in the air on the other.
+  const corners = [
+    [-1, -1], [1, -1], [1, 1], [-1, 1],
+  ].map(([sx, sz]) => city.terrain.heightAt(
+    house.x + sx * house.w / 2,
+    house.z + sz * house.d / 2,
+  ));
+  const low = Math.min(...corners);
+  const high = Math.max(...corners);
+  check('the ground under the safehouse is level', high - low < 0.05,
+    `${low.toFixed(2)} to ${high.toFixed(2)}`);
+
+  // The front of the house is on the street, with its steps on the pavement
+  // in front of the door, and the slope is behind it.
+  const slope = h.roadX;
+  const facesSlope = door.doorX < slope;
+  check('the safehouse does not face the slope', !facesSlope,
+    `door at x ${door.doorX.toFixed(1)}, the slope at ${slope}`);
+  check('the doorstep is on the pavement',
+    city.terrain.kindAt(door.doorX, door.doorZ + 1.4) === 'walk',
+    `in front of the door is ${city.terrain.kindAt(door.doorX, door.doorZ + 1.4)}`);
+
+  // And the ground in front of the door is a step up from the pavement, not a
+  // drop into nothing: the steps are on the ground.
+  const step = city.terrain.heightAt(door.doorX, door.doorZ + 1.4);
+  check('the ground in front of the door is a step, not a drop',
+    Math.abs(step - base) < 0.25,
+    `doorstep ${step.toFixed(2)}, house ${base.toFixed(2)}`);
+
+  // The player starts in front of the door and can walk to it.
+  let x = city.spawn.x;
+  let z = city.spawn.z;
+  let reached = false;
+  for (let i = 0; i < 300; i += 1) {
+    const dx = door.doorX - x;
+    const dz = door.doorZ - z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1.4) {
+      reached = true;
+      break;
+    }
+    const step2 = moveCircle(x, z, (dx / d) * 0.05, (dz / d) * 0.05, 0.38, city.colliders);
+    x = step2.x;
+    z = step2.z;
+  }
+  check('the player starts at the door', reached,
+    `got to ${x.toFixed(1)}, ${z.toFixed(1)}`);
 }
 
 // A road, a pavement and a bridge deck are all one builder now, and it bends

@@ -16,7 +16,7 @@ globalThis.document = {
   },
 };
 
-const { createLandform, flat, ramp, slope } = await import('../src/landform.js');
+const { createLandform, featuresFrom, flat, ramp, slope } = await import('../src/landform.js');
 const { leanOn } = await import('../src/terrain.js');
 
 let failures = 0;
@@ -197,7 +197,6 @@ function check(label, ok, detail = '') {
 // height of the climb rather than stopping partway.
 {
   const { buildFeatureMeshes } = await import('../src/landform.js');
-  const THREE = await import('three');
   const f = ramp({
     axis: 'z', from: -7, to: -41,
     cross0: -120.2, cross1: -99.8,
@@ -232,7 +231,6 @@ function check(label, ok, detail = '') {
     check('the sides are on the two edges of the climb, not across it',
       edges.size === 2, `${edges.size} distinct edges: ${[...edges].join(', ')}`);
   }
-  void THREE;
 }
 
 // The cars the map parks on a slope have to be leaning on it from the start.
@@ -272,8 +270,6 @@ function check(label, ok, detail = '') {
 // hill. This is what makes rebuilding the island a change to the data rather
 // than to the code: the pieces are read, not written out in a function.
 {
-  const { featuresFrom, createLandform } = await import('../src/landform.js');
-
   const made = featuresFrom([
     { kind: 'ramp', axis: 'z', from: 0, to: 20, cross: [-5, 5], y: [0, 4], ease: 4 },
     { kind: 'flat', rect: [-5, 20, 5, 40], y: 4 },

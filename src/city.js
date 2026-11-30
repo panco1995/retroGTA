@@ -20,7 +20,7 @@ import { buildDumpster, buildHydrant, buildLamp, buildTrash, buildTree } from '.
 import { ColliderList } from './spatial.js';
 import { createTerrain, settleOnGround } from './terrain.js';
 import { createGround, surfaceAreas, SURFACE_KINDS } from './ground.js';
-import { buildFeatureMeshes, createLandform, featuresFrom, flat, ramp, slope } from './landform.js';
+import { buildFeatureMeshes, createLandform, featuresFrom } from './landform.js';
 import { createVehicle } from './vehicle.js';
 
 const SIGNS = MAP.signs;
@@ -69,6 +69,30 @@ function placeX(spec, originX = 0) {
   return originX + (spec.dx ?? 0);
 }
 
+// The way a building looks, as a unit vector. The name is the way its front
+// looks, so the door is on that side.
+function facing(face) {
+  if (face === 'east') return { x: 1, z: 0 };
+  if (face === 'west') return { x: -1, z: 0 };
+  if (face === 'north') return { x: 0, z: -1 };
+  return { x: 0, z: 1 };
+}
+
+// Where the door of a building is: on its front, so the steps and the
+// doorstep are on the side the building looks and not on the other one.
+//
+// A building that faces east or west is turned on the map, so its depth runs
+// along X and its width along Z.
+function doorSpot(x, z, w, d, face) {
+  const turned = face === 'east' || face === 'west';
+  const hw = (turned ? d : w) / 2;
+  const hd = (turned ? w : d) / 2;
+  if (face === 'east') return { x: x + hw, z };
+  if (face === 'west') return { x: x - hw, z };
+  if (face === 'north') return { x, z: z - hd };
+  return { x, z: z + hd };
+}
+
 function placeZ(spec, originZ = 0) {
   if (spec.lane) return laneZ(spec.lane);
   if (typeof spec.z === 'number') return spec.z;
@@ -104,6 +128,9 @@ export function buildCity() {
     roughness: 1,
     side: THREE.DoubleSide,
   });
+  // The faces of the walls along the hill's edges. They are collected here
+  // and made into one mesh at the end, so the whole cliff costs one draw call.
+  const wallFaces = [];
   const walkMat = solid(0xa3988c, 0.95);
   const concrete = solid(0x8f8b84, 0.92);
   const metal = solid(0x2c2e32, 0.48, 0.45);
@@ -151,8 +178,12 @@ export function buildCity() {
     const baseY = opts.baseY ?? groundUnder(x, z, hw * 2, hd * 2).low;
     group.add(createBuilding({ ...opts, baseY, sign }));
     const bounds = { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
+    // The steps and the awning stick out in front of the door, so the wall in
+    // front of the building reaches a little past it.
     if (face === 'south') bounds.maxZ += 0.25;
     if (face === 'north') bounds.minZ -= 0.25;
+    if (face === 'east') bounds.maxX += 0.25;
+    if (face === 'west') bounds.minX -= 0.25;
     colliders.push(bounds);
     buildings.push({
       x,
@@ -168,7 +199,6 @@ export function buildCity() {
       safehouse = {
         x,
         z,
-        frontZ: opts.doorZ ?? z + d / 2,
         doorX: opts.doorX ?? x,
         doorZ: opts.doorZ ?? z + d / 2,
         w,
@@ -364,25 +394,8 @@ export function buildCity() {
   // through four corners - and `featuresFrom` turns it into the same builders
   // the rest of the ground uses. Adding a second hill, or reshaping this one, is
   // a change to the map and not to this file.
-  //
-  // The one kind the map cannot spell out is the shelf the safehouse stands on:
-  // its height has to match the road at its door, so it is worked out here from
-  // the hill it is cut into.
   function hillFeatures() {
-    const h = hillSpec();
-    if (!h) return [];
-    const { zLow, zHigh, rise } = h;
-    return featuresFrom(h.features ?? [], {
-      pad(entry, opts) {
-        const pad = h.pad;
-        if (!pad) return null;
-        // The height the road has reached by the door, so the house does not
-        // sit on a slope.
-        const y = rise * (zLow - pad.doorZ) / (zLow - zHigh);
-        const r = entry.rect ?? [pad.minX, pad.minZ, pad.maxX, pad.maxZ];
-        return flat(r[0], r[1], r[2], r[3], y, opts);
-      },
-    });
+    return featuresFrom(hillSpec()?.features ?? []);
   }
 
   // The ground of the hill, as one thing that answers where it is high.
@@ -468,9 +481,8 @@ export function buildCity() {
     // boxes: a box for every four metres of a slope is a staircase, and the
     // cliff on the side of the hill is not a flight of steps. The pieces all
     // go into one mesh, so the whole cliff costs one draw call.
-    const faces = [];
     function cliff(ax, az, bx, bz, from) {
-      faces.push(
+      wallFaces.push(
         ax, from, az,
         bx, from, bz,
         bx, groundHeight(bx, bz), bz,
@@ -553,18 +565,23 @@ export function buildCity() {
       edgeAlongX(z, roadX - hw, roadX - westReach);
       edgeAlongX(z, roadX + hw, roadX + taper);
     }
+  }
 
-    if (!faces.length) return;
+  // The mesh for the walls: the cliff down the side of the hill, in one draw
+  // call.
+  function commitWalls() {
+    if (!wallFaces.length) return;
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(faces, 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(wallFaces, 3));
     const indices = [];
-    for (let i = 0; i < faces.length / 12; i += 1) {
+    for (let i = 0; i < wallFaces.length / 12; i += 1) {
       const a = i * 4;
       indices.push(a, a + 1, a + 2, a, a + 2, a + 3);
     }
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, hillMat);
+    mesh.name = 'walls';
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -1190,11 +1207,8 @@ export function buildCity() {
   const deck = [];
   buildRoads();
   addTrafficLoops();
-  if (MAP.hill?.pad) {
-    const h = MAP.hill;
-    h.pad.y = h.rise * (h.zLow - h.pad.doorZ) / (h.zLow - h.zHigh);
-  }
   addHill();
+  commitWalls();
   for (const road of MAP.diagonals ?? []) {
     addStrip(road.points, road.width ?? ROAD_W, asphaltMat, { walk: true, kind: 'asphalt' });
   }
@@ -1215,8 +1229,9 @@ export function buildCity() {
 
   if (MAP.safehouse) {
     const spec = MAP.safehouse;
-    const doorX = spec.x - spec.d / 2;
-    const doorZ = spec.z;
+    // The door is on the front of the house, the side it faces, so the steps
+    // and the doorstep are on that side and not on the other one.
+    const door = doorSpot(spec.x, spec.z, spec.w, spec.d, spec.face);
     addHouse({
       x: spec.x,
       z: spec.z,
@@ -1228,9 +1243,11 @@ export function buildCity() {
       fireEscape: true,
       safehouse: true,
       seed: 7,
-      baseY: MAP.hill?.pad?.y ?? 0,
-      doorX,
-      doorZ,
+      // No base of its own: the house stands on the ground under it, like
+      // every other building. A base written down by hand is a base that
+      // drifts away from the ground it is standing on.
+      doorX: door.x,
+      doorZ: door.z,
     });
   }
 
@@ -1238,9 +1255,14 @@ export function buildCity() {
 
   const doorX = safehouse.doorX;
   const doorZ = safehouse.doorZ;
+  // The way the house looks, as a unit vector: the props go in front of the
+  // door, and `dx` runs along the frontage.
+  const front = facing(MAP.safehouse.face);
   for (const prop of MAP.safehouseProps) {
-    const x = doorX - (prop.dz ?? 0);
-    const z = doorZ + (prop.dx ?? 0);
+    const out = prop.dz ?? 0;
+    const along = prop.dx ?? 0;
+    const x = doorX + front.x * out + front.z * along;
+    const z = doorZ + front.z * out - front.x * along;
     if (prop.type === 'hydrant') addHydrant(x, z);
     else if (prop.type === 'trash') addTrash(x, z);
   }
@@ -1302,10 +1324,12 @@ export function buildCity() {
     })),
   }));
 
+  // The player starts on the doorstep: in front of the door, looking back at
+  // it, whichever way the house faces.
   const spawn = {
-    x: doorX - 2.4,
-    z: doorZ,
-    heading: Math.PI / 2,
+    x: doorX + front.x * 2.4,
+    z: doorZ + front.z * 2.4,
+    heading: Math.atan2(-front.x, -front.z),
   };
 
   // The ground as one object. It answers with the height, which is what the

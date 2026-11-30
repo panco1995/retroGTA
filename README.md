@@ -27,7 +27,7 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Collision with a sense of height.** A collider can carry `minY`/`maxY` and is then only in the way of a vehicle whose own range overlaps. The side of a hill is solid without walling off the street at its foot, where the hill is level with the street.
 
-**A city that follows the ground.** A building stands on the lowest ground under it, so it never hangs over a slope, and the city leaves ground it cannot build on to the hill. The cliffs down the sides of the hill are drawn as well as collided with, and they are the same piece: what you can see is what you stop against.
+**A city that follows the ground.** A building stands on the lowest ground under it, so it never hangs over a slope, and the city leaves ground it cannot build on to the hill. The safehouse is turned with its front away from the slope, so its steps are on the ground and the hill is behind it. The cliffs down the sides of the hill are drawn as well as collided with, and they are the same piece: what you can see is what you stop against.
 
 **One physics world.** Everything that falls shares it: people knocked down and furniture thrown by a car. One gravity for the whole game. Anything given to the world falls, lands and hits what is nearby without being registered anywhere.
 

@@ -13,7 +13,9 @@ import {
 // and the collection gallery share one builder. The city places the result and
 // registers its collider; the gallery shows single samples on a turntable.
 
-const YAW = { south: 0, north: Math.PI, east: -Math.PI / 2, west: Math.PI / 2 };
+// Which way a building faces. The name is the way its front looks, so the
+// door is on that side.
+const YAW = { south: 0, north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 };
 
 const metal = solid(0x2c2e32, 0.48, 0.45);
 const trimDark = solid(0x3a342e, 0.8);

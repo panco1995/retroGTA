@@ -15,14 +15,8 @@
 // vehicle actually leans over, and it smooths the seams where one piece of
 // the map meets the next.
 
-import { GRAVITY } from './physics.js';
+import { followGround } from './footing.js';
 
-// How sharply the grade has to change before the car leaves the ground, in
-// metres per second of ground rise. A slope is a steady grade and the car
-// follows it; a crest is the grade falling away from under the wheels all at
-// once. Driving at 12 m/s, going from a 40% climb to a 40% drop changes the
-// ground's own speed by about 10 m/s, and no slope changes that fast.
-const CREST_SHARPNESS = 3.5;
 // How far the body dips for each metre per second it arrives at the ground
 // with, and the most it can dip. A landing is felt in the springs, not in a
 // bounce that lifts the car back into the air.
@@ -33,6 +27,17 @@ const MAX_LANDING_DIP = 0.16;
 // so a car should never get here. A car falling for ever is worse than one
 // landing somewhere unexpected.
 const FALL_ESCAPE = 30;
+
+// How long the body takes to settle onto the lean of the ground under it, in
+// seconds. The springs are what this stands in for: a wheel running onto a
+// steeper piece of ground pushes its corner up over a moment rather than in the
+// frame the height changed, which is what stops a seam in the map from reading
+// as the nose snapping down.
+const LEAN_LAG = 0.09;
+// How long a car in the air takes to nose over to follow its own fall. Longer
+// than the wheels take, because there is nothing pushing it round: a car thrown
+// off a crest keeps the nose it left with and comes down on it.
+const AIR_LEAN_LAG = 0.6;
 
 
 // How far either side of a point the height is sampled to work out the lean,
@@ -264,7 +269,7 @@ export function sitOnWheels(terrain, vehicle, out) {
   return out;
 }
 //
-// The height is no longer taken straight from the ground. A car carries its own
+// The height is not taken straight from the ground. A car carries its own
 // vertical speed, so that driving off the top of the hill carries it into the
 // air and it comes down again with a shove into the springs, instead of the
 // body being placed on whatever the ground is doing that frame. The ground is
@@ -275,9 +280,22 @@ export function sitOnWheels(terrain, vehicle, out) {
 //   - On the ground and the ground rising under it, the car is carried up with
 //     the ground. Driving up a slope does not launch you.
 //   - On the ground and the ground falling away faster than gravity would take
-//     the car, it leaves the ground: the crest of a hill, the edge of a ramp.
+//     the car, it leaves the ground: the crest of a hill, the edge of a ramp,
+//     the top of a cliff.
 //   - In the air, gravity pulls it down until the ground is under it again.
 //   - Landing costs the springs: the body dips by the speed it arrived with.
+//
+// The test for leaving the ground is not a threshold on the grade and not a
+// comparison of speeds: it is whether the ground bends away faster than gravity
+// could pull the car down to follow it. `footing.js` holds that rule, and the
+// same one moves a person.
+//
+// The lean is not taken straight from the ground either. On the ground it
+// follows the ground with a short lag, which is the springs: a wheel running
+// onto a steeper piece of ground lifts its corner over a moment, so a seam in
+// the map is not the nose snapping down in one frame. In the air there is
+// nothing to push the nose round, so it keeps the pitch it left with and noses
+// slowly over to follow its own fall, the way a thrown car does.
 //
 // `dt` of zero means "put it on the ground and leave it", which is what laying
 // out the map and resetting the game want.
@@ -289,84 +307,72 @@ export function settleOnGround(terrain, vehicle, dt = 0) {
   // wheels' own patches of ground are.
   sitOnWheels(terrain, vehicle, _sit);
   const ground = _sit.y;
-  vehicle.pitch = _sit.pitch;
-  vehicle.groundRoll = _sit.roll;
 
   if (!dt) {
     vehicle.y = ground;
     vehicle.groundY = ground;
     vehicle.vy = 0;
+    vehicle.groundVy = 0;
     vehicle.airborne = false;
+    vehicle.impact = 0;
+    vehicle.pitch = _sit.pitch;
+    vehicle.groundRoll = _sit.roll;
+    vehicle.leanPitch = _sit.pitch;
+    vehicle.leanRoll = _sit.roll;
     return vehicle.y;
   }
 
-  const previous = vehicle.y ?? ground;
-  // Where the ground was under the car last frame, so the slope can be read as
-  // the car's own speed along it.
-  const climbed = ground - (vehicle.groundY ?? ground);
-  vehicle.groundY = ground;
+  const wasAirborne = !!vehicle.airborne;
+  // The ground under the middle of the car, from which the crest is read: it is
+  // not rounded off by the average of four wheels, and a car's own height is.
+  const bend = terrain.heightAt(vehicle.x, vehicle.z);
+  // How fast the car is crossing the ground. A crest thrown a stationary car
+  // would be a crest under a car standing still, which does not exist.
+  const speed = Math.hypot(vehicle.x - (vehicle.lastX ?? vehicle.x), vehicle.z - (vehicle.lastZ ?? vehicle.z));
+  vehicle.lastX = vehicle.x;
+  vehicle.lastZ = vehicle.z;
+  followGround(vehicle, ground, dt, {
+    bend,
+    heightAt: terrain.heightAt,
+    speed: dt > 0 ? speed / dt : 0,
+  });
 
-  if (!vehicle.airborne) {
-    // On its wheels. The car is carried up and down whatever the ground does,
-    // so long as the ground does not fall away faster than the car could fall:
-    // a crest drops away almost at once, a slope does not.
-    //
-    // What counts as a crest rather than a slope is how sharply the grade
-    // changes, not how big the drop is: a car going down a 50% hill is still
-    // on the hill, and taking off every frame because the ground under it is
-    // falling fast would have it hopping all the way down. The grade changing
-    // from what it was to something far steeper is a crest.
-    const wasGrade = vehicle.groundGrade ?? 0;
-    const grade = dt > 0 ? climbed / dt : 0;
-    vehicle.groundGrade = grade;
-    const sharpness = Math.abs(grade - wasGrade);
-    const leave = sharpness > CREST_SHARPNESS && grade < wasGrade;
-    if (leave) {
-      // Over the crest: it is in the air, carrying on at the speed it was
-      // climbing at. That is what throws it up: coming up a slope at 12 m/s
-      // with the ground rising a metre a second, the car leaves with a metre a
-      // second of climb still in it, and gravity has to take that back before
-      // it starts to come down.
-      vehicle.airborne = true;
-      vehicle.airTime = 0;
-      vehicle.vy = Math.max(0, wasGrade);
-      vehicle.y = previous;
-    } else {
-      vehicle.y = ground;
-      vehicle.vy = 0;
-      vehicle.airTime = (vehicle.airTime ?? 0) + 1;
-      return vehicle.y;
-    }
-  }
-
-  // In the air: gravity takes it down.
-  vehicle.vy = (vehicle.vy ?? 0) - GRAVITY * dt;
-  vehicle.y = previous + vehicle.vy * dt;
-
-  // A car that has fallen far below the ground it should be on is put back on
-  // it. Nothing should be able to do this - the ground is read from the map
-  // and the map has an edge the car cannot cross - but a car falling for ever
-  // is a worse failure than a car that lands somewhere it did not expect, and
-  // it is the kind of thing a new piece of map can introduce.
   if (vehicle.y < ground - FALL_ESCAPE) {
+    // A car that has fallen far below the ground it should be on is put back on
+    // it. Nothing should be able to do this - the ground is read from the map
+    // and the map has an edge the car cannot cross - but a car falling for ever
+    // is a worse failure than a car that lands somewhere it did not expect, and
+    // it is the kind of thing a new piece of map can introduce.
     vehicle.y = ground;
     vehicle.vy = 0;
     vehicle.airborne = false;
     vehicle.airTime = 0;
-    return vehicle.y;
+    vehicle.impact = 0;
   }
 
-  if (vehicle.y <= ground) {
-    // It has come down. The springs take the arrival, and the body dips.
-    const landing = vehicle.vy ?? 0;
-    vehicle.y = ground;
-    vehicle.vy = 0;
-    vehicle.airborne = false;
-    vehicle.airTime = 0;
-    const thump = Math.min(MAX_LANDING_DIP, Math.max(0, -landing) * LANDING_GIVE);
-    if (thump > 0) {
-      vehicle.bounce = Math.min((vehicle.bounce || 0) - thump, 0);
-    }
+  // The springs take the landing, and the body dips.
+  if (vehicle.impact > 0) {
+    const thump = Math.min(MAX_LANDING_DIP, vehicle.impact * LANDING_GIVE);
+    if (thump > 0) vehicle.bounce = Math.min((vehicle.bounce || 0) - thump, 0);
+    vehicle.impact = 0;
   }
+  vehicle.airTime = vehicle.airborne ? (vehicle.airTime ?? 0) + 1 : 0;
+
+  // The lean. On the ground it is the ground's own, taken on over the springs'
+  // travel; in the air it is left behind, and only slowly follows the fall.
+  //
+  // The landing is the one moment the lean does not wait: the car comes down
+  // with whatever nose it left the ground with, and the wheels under it are on
+  // ground with a different lean. It is not snapped - that is a car whose nose
+  // jumps in one frame - but taken on faster than the air was drifting it, over
+  // the same short time the springs take.
+  const landing = wasAirborne && !vehicle.airborne;
+  const lag = vehicle.airborne ? AIR_LEAN_LAG : landing ? LEAN_LAG * 0.5 : LEAN_LAG;
+  const k = 1 - Math.exp(-dt / lag);
+  vehicle.leanPitch = (vehicle.leanPitch ?? _sit.pitch) + (_sit.pitch - (vehicle.leanPitch ?? _sit.pitch)) * k;
+  vehicle.leanRoll = (vehicle.leanRoll ?? _sit.roll) + (_sit.roll - (vehicle.leanRoll ?? _sit.roll)) * k;
+  vehicle.pitch = vehicle.leanPitch;
+  vehicle.groundRoll = vehicle.leanRoll;
+
   return vehicle.y;
 }

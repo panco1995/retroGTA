@@ -21,7 +21,9 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Cars that follow the ground.** A car sits on its four wheels, not on the ground under its middle: each wheel reads the ground where it is, and the body's pitch and roll come from how the four heights differ. A wheel driven up a kerb lifts that corner alone. Each has spring travel.
 
-**Cars that leave the ground.** A car carries its own vertical speed, so the crest of the hill throws it into the air and it lands with a shove into the springs. A slope is followed, not launched off — what counts as a crest is how sharply the grade changes.
+**Cars that leave the ground.** A car carries its own vertical speed, so the crest of the hill throws it into the air and it lands with a shove into the springs. Whether it leaves the ground is not a tuned threshold: at speed `v` over ground whose slope changes by `k` per metre, following the ground asks for `v²k` of downward acceleration, and gravity can only give so much. A steady slope has no `k` at all, so it is followed however fast it is crossed; a crest has enough of it and the car is thrown; the edge of a cliff has no limit at all, so a car driven slowly off one still falls. The faster the car, the lower a crest it takes off from. The nose does not snap down at the edge either: on the ground it follows the ground with the lag of the springs, and in the air it keeps the pitch it left with and noses slowly over.
+
+**People follow the ground the same way.** Everyone carries their own height and their own vertical speed - the player, the hand-placed walkers and the streamed crowd, all through one rule. Stepping off a bank is a fall of the height of the bank and takes as long as that fall takes, instead of putting the character at the bottom of it in one frame. A jump is a vertical speed rather than a height above the ground, so a jump off a bank lands at the bottom of it. A kerb is still a step and not a fall. A person is not carried up a slope by their legs, so walking up a hill never launches them.
 
 **Ground with a surface.** The ground is the shape of the land plus the surface laid on it - the roads, the pavements, the sand - and one lookup answers both how high it is and what it is made of. Sand takes grip and top speed away; a pavement is a little slower than the road. Everything asks the same object, so a car and a person always stand on the same answer: a person in the middle of the road stands on the road, and a car's wheels touch the pavement it is on.
 
@@ -188,7 +190,8 @@ The crowd reacts to traffic: it waits at the curb, hurries across when a car app
 | `src/city.js` | Roads, pavements, colliders, lane and sidewalk networks, buildings |
 | `src/landform.js` | The pieces of ground: a ramp, a flat shelf, a slope through four corners. Each answers its height and draws itself |
 | `src/ground.js` | The ground: the shape of the land, and the surfaces laid on it - the roads, the pavements, the sand. One lookup answers how high the ground is and what it is made of, so the road a car drives on, the pavement a person stands on and the ground a building is founded in are the same number |
-| `src/terrain.js` | Which way the ground leans, and how a car sits on its four wheels |
+| `src/terrain.js` | Which way the ground leans, how a car sits on its four wheels, and the lean the body takes on the ground or in the air |
+| `src/footing.js` | How a body that stands on the ground follows it: gravity, when the ground lets go of it, and the step down a kerb. One rule for cars and for people |
 | `src/collision.js` | Circle and rectangle collision, the walkable region, height-aware colliders |
 | `src/spatial.js` | Spatial index: static colliders in a grid, moving ones on a list always checked |
 | `src/physics.js` | The one physics world, the one gravity, the collision groups |

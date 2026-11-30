@@ -550,7 +550,9 @@ export function createPedestrianCrowd({
     actor.x = slot.x;
     actor.z = slot.z;
     actor.heading = slot.heading;
-    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
+    // The height is the person's own, not the ground's: somebody walking has
+    // their feet on the ground, and somebody in the air is where they are.
+    actor.group.position.set(slot.x, actor.y ?? world.ground(slot.x, slot.z), slot.z);
     actor.group.rotation.y = slot.heading;
   }
 
@@ -754,7 +756,22 @@ export function createPedestrianCrowd({
     actor.z = slot.z;
     actor.heading = slot.heading;
     actor.group.visible = true;
-    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
+    // Somebody put into the world stands on the ground where they were put:
+    // the feet are the person's own height, so the ground is read once here and
+    // gravity and the ground look after it from then on.
+    slot.y = world.ground(slot.x, slot.z);
+    slot.vy = 0;
+    slot.airborne = false;
+    slot.groundY = slot.y;
+    slot._px = slot.x;
+    slot._pz = slot.z;
+    actor.y = slot.y;
+    actor.vy = 0;
+    actor.airborne = false;
+    actor.groundY = slot.y;
+    actor._px = slot.x;
+    actor._pz = slot.z;
+    actor.group.position.set(slot.x, actor.y, slot.z);
     actor.group.rotation.y = slot.heading;
     // The actor may still be lying on the ground from an earlier hit.
     releaseRagdoll(actor);
@@ -775,6 +792,9 @@ export function createPedestrianCrowd({
     if (index >= 0) active.splice(index, 1);
   }
 
+  // Where the feet are is decided once a frame for everybody, by the game, so
+  // that a person in the crowd and the player obey one rule; see `settlePerson`
+  // in game.js. This only reads it.
   function placeActor(slot, actor, speed, dt, time) {
     // While the engine holds the body, it decides where the head and the arm
     // point as well.
@@ -789,7 +809,9 @@ export function createPedestrianCrowd({
     actor.x = slot.x;
     actor.z = slot.z;
     actor.heading = slot.heading;
-    actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
+    // The height is the person's own, not the ground's: somebody walking has
+    // their feet on the ground, and somebody in the air is where they are.
+    actor.group.position.set(slot.x, actor.y ?? world.ground(slot.x, slot.z), slot.z);
     actor.group.rotation.y = slot.heading;
     animateActor(actor, speed, time + slot.seed, dt);
   }

@@ -123,12 +123,23 @@ export function circleExitsFromObb(x, z, radius, ox, oz, heading, halfL, halfW) 
 // back for it. It still stops the car.
 const REGION = { region: true };
 
+// How far above the ground outside a ledge a car's own ground has to be for the
+// car to count as standing on the hill the ledge belongs to rather than at its
+// foot. A kerb is a step, not a rise: a car on the street below the hill has its
+// ground level with the ground outside the edge, and a car on the hill is metres
+// above it.
+const LEDGE_RISE = 0.6;
+
 // The collider that stops a car, if one does.
 //
 // `span` is the height range the car occupies, when the caller knows it. A
 // collider that carries `minY`/`maxY` only counts when the two ranges overlap:
 // that is what lets a wall stand along the side of a raised road without
 // blocking the street it passes over, and what a cliff face needs.
+//
+// `span.ground` is the height of the ground the car is standing on, when the
+// caller knows that too. It is only used for a `ledge`, which is the lip of a
+// raised piece of ground rather than a wall standing on it; see below.
 //
 // A collider with no height of its own is a wall of the world - a building, a
 // kerb - and stops anything at any height, which is what it always did.
@@ -149,6 +160,28 @@ function blockerFor(x, z, heading, length, width, colliders, circles, span = nul
     // Above or below it, and so not in its way.
     if (span && c.minY !== undefined
       && (span.max <= c.minY || span.min >= c.maxY)) continue;
+    // A ledge is the lip of a raised piece of ground: solid from the ground
+    // outside up to the ground on top, so a car at the foot of a cliff is
+    // stopped by it. But a car standing on the hill above it stands on the same
+    // ground the lip reaches, and must be able to drive off the edge.
+    //
+    // What tells the two apart is not how high the car is - on a slope the
+    // ground under it is somewhere between the foot and the top, and can be
+    // either side of the piece's own height - it is whether the car is standing
+    // on raised ground at all. `span.ground` is the ground under the car, and
+    // `minY` is the ground outside the edge: a car whose ground is well above
+    // the ground outside is on the hill and drives off, and one level with it is
+    // at the foot and is stopped.
+    //
+    // A car in the air passes for the same reason, from the other side: once it
+    // has driven out over the drop it is above the face of the cliff, and the
+    // face is not in its way. When it lands below, the ground under it is the
+    // street again and the lip stops it like any wall.
+    if (c.ledge && span) {
+      if (span.over) continue;
+      const ground = span.ground;
+      if (ground !== undefined && ground >= c.minY + LEDGE_RISE) continue;
+    }
     if (c.obb) {
       if (obbHitsObb(x, z, heading, halfL, halfW, c.x, c.z, c.heading, c.halfL, c.halfW)) return c;
     } else if (c.circle) {

@@ -530,6 +530,13 @@ export function buildCity() {
           halfW: thick,
           minY: outside,
           maxY: top,
+          // This is the lip of the hill, not a wall standing on it. It is solid
+          // from the ground outside up to the ground on top, so a car at the
+          // foot of the cliff is stopped by it; but a car standing on the hill
+          // above it is standing on the same ground the lip reaches, and must be
+          // able to drive off it. collision.js tells the two apart by where the
+          // car's own ground is.
+          ledge: true,
         });
         cliff(x, a, x, b, outside);
       }
@@ -560,6 +567,7 @@ export function buildCity() {
           halfW: thick,
           minY: outside,
           maxY: top,
+          ledge: true,
         });
         cliff(a, z, b, z, outside);
       }

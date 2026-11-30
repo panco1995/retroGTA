@@ -17,6 +17,7 @@ import { createMinimap } from './minimap.js';
 import { createPedestrianCrowd } from './npc.js';
 import { createPropPhysics } from './prop-physics.js';
 import { settleOnGround } from './terrain.js';
+import { placePerson } from './footing.js';
 import { releaseRagdoll, startRagdoll, stepPhysics, stepRagdolls } from './ragdoll.js';
 import { createTraffic } from './traffic.js';
 import { onLangChange, t } from './i18n.js';
@@ -24,7 +25,6 @@ import { onBindingsChange } from './bindings.js';
 import { backPage, currentPage, onPageChange, openMainMenu, showPage, showPauseHome } from './menu.js';
 import { VEHICLE_COLORS, VEHICLE_TYPES, vehicleFootprint } from './vehicle.js';
 import { createBlood } from './blood.js';
-import { GRAVITY as PHYSICS_GRAVITY } from './physics.js';
 import { createShocks } from './shocks.js';
 
 const VIEW_ORDER = ['follow', 'first', 'top', 'iso'];
@@ -49,11 +49,6 @@ const PERSON_MASS = 1;
 // People are a narrower target than the painted body, so grazing the door
 // does not count as a hit.
 const PERSON_HIT_INSET = 0.12;
-// A person's jump is worked out here rather than by the engine, but it falls
-// at the same rate as everything the engine has: one number for the whole
-// game, so a body in the air behaves the same whether it was knocked off its
-// feet or thrown.
-const GRAVITY = PHYSICS_GRAVITY;
 const ATTACK_RANGE = 1.9;
 // How tall a car is taken to be, for the walls that only stand part way up a
 // slope. Generous: a bus is under four metres, and the point is not to clip a
@@ -138,11 +133,11 @@ export function createGame(canvas) {
   player.x = spawn.x;
   player.z = spawn.z;
   player.heading = spawn.heading;
-  player.jumpY = 0;
-  player.jumpV = 0;
+  player.y = world.ground(spawn.x, spawn.z);
+  player.vy = 0;
   player.airborne = false;
   player.attack = 0;
-  player.group.position.set(spawn.x, world.ground(spawn.x, spawn.z), spawn.z);
+  player.group.position.set(spawn.x, player.y, spawn.z);
   player.group.rotation.y = spawn.heading;
   scene.add(player.group);
 
@@ -157,7 +152,11 @@ export function createGame(canvas) {
     actor.path = spec.path;
     actor.index = 0;
     actor.dir = 1;
-    actor.group.position.set(spec.x, world.ground(spec.x, spec.z), spec.z);
+    actor.y = world.ground(spec.x, spec.z);
+    actor.vy = 0;
+    actor.airborne = false;
+    actor.groundY = actor.y;
+    actor.group.position.set(spec.x, actor.y, spec.z);
     actor.group.rotation.y = spec.heading;
     scene.add(actor.group);
     return actor;
@@ -334,7 +333,16 @@ export function createGame(canvas) {
     actor.x = x;
     actor.z = z;
     actor.heading = heading;
-    actor.group.position.set(x, world.ground(x, z), z);
+    // A person put somewhere stands on the ground there, and is not falling.
+    actor.y = world.ground(x, z);
+    actor.vy = 0;
+    actor.airborne = false;
+    actor.groundY = actor.y;
+    // The step just taken is not a step: the feet are put on the ground, so the
+    // walk this frame starts from here and does not read the move as speed.
+    actor._px = x;
+    actor._pz = z;
+    actor.group.position.set(x, actor.y, z);
     actor.group.rotation.set(0, heading, 0);
   }
 
@@ -533,8 +541,6 @@ export function createGame(canvas) {
     mode = 'foot';
     setView('follow');
     approach = null;
-    player.jumpY = 0;
-    player.jumpV = 0;
     player.airborne = false;
     player.attack = 0;
     player.down = 0;
@@ -653,9 +659,27 @@ export function createGame(canvas) {
     // slope can be ignored where the car passes below it. The car's own height
     // is not stored, so it is taken as the height of a tall van over the ground
     // it stands on, which covers every vehicle here.
+    //
+    // `ground` is the ground under the spot the car is moving to, and it is what
+    // tells the lip of the hill from a wall: a car still on the hill has ground
+    // under it as high as the lip, and drives off it; a car out over the drop
+    // has only the street below, and the face of the cliff stops it reversing
+    // back into the earth.
+    //
+    // The body's lowest point is where it is, not the ground under it: a car in
+    // the air over the street below is above the cliff's face, not standing on
+    // the street. Read as the lower of the two, a car flying out over the drop
+    // was taken to fill the air from the street up, and the face of the cliff
+    // stopped it in mid air.
+    const here = world.terrain.heightAt(x, z);
+    const low = vehicle.y ?? here;
     const span = {
-      min: vehicle.y ?? world.terrain.heightAt(x, z),
-      max: (vehicle.y ?? world.terrain.heightAt(x, z)) + CAR_SPAN,
+      min: low,
+      max: low + CAR_SPAN,
+      ground: here,
+      // Off the ground: the car is flying, and the face of the hill is under it
+      // rather than in front of it.
+      over: !!vehicle.airborne,
     };
     return vehicleBlockedBy(
       x,
@@ -900,9 +924,11 @@ export function createGame(canvas) {
       const slot = slots[i];
       if (slot.actor?.ragdoll) continue;
       if (!separateBody(slot, slot.radius || 0.36, null) || !slot.actor) continue;
+      // Shoved out of a car sideways only: their feet stay where the ground
+      // and gravity put them.
       slot.actor.x = slot.x;
       slot.actor.z = slot.z;
-      slot.actor.group.position.set(slot.x, world.ground(slot.x, slot.z), slot.z);
+      slot.actor.group.position.set(slot.x, slot.actor.group.position.y, slot.z);
     }
   }
 
@@ -945,11 +971,9 @@ export function createGame(canvas) {
     body.x = x;
     body.z = z;
     if (body.group) {
-      body.group.position.set(
-        x,
-        world.ground(x, z) + (body.jumpY || 0),
-        z,
-      );
+      // Shoved sideways, not lifted or dropped: the feet keep the height they
+      // had, and the next step of the ground under them decides it.
+      body.group.position.set(x, body.group.position.y, z);
     }
     return true;
   }
@@ -973,12 +997,26 @@ export function createGame(canvas) {
     actor.x = body.x;
     actor.z = body.z;
     actor.heading = body.heading;
-    actor.group.position.set(
-      body.x,
-      world.ground(body.x, body.z) + (body.jumpY || 0),
-      body.z,
-    );
-    actor.group.rotation.y = body.heading;
+    // `y` is where the feet are, in the same units as the ground: a person who
+    // has jumped or stepped off a bank is above it until they come down.
+    actor.y = body.y ?? world.ground(body.x, body.z);
+    actor.airborne = !!body.airborne;
+    if (actor.group) {
+      actor.group.position.set(body.x, actor.y, body.z);
+      actor.group.rotation.y = body.heading;
+    }
+  }
+
+  // Follows the ground under one person: the fall off a bank, the arc of a
+  // jump, and the step down a kerb. Every person goes through here, so nobody
+  // is put on the ground by hand and nobody teleports down a hillside.
+  //
+  // The engine owns a body that has been knocked down, so a person who is a
+  // ragdoll is left to it.
+  function settlePerson(body, actor, dt) {
+    if (actor?.ragdoll) return;
+    placePerson(body, world.ground, dt);
+    syncPerson(body, actor ?? body);
   }
 
   function respawnPlayer() {
@@ -986,8 +1024,6 @@ export function createGame(canvas) {
     player.down = 0;
     player.bleed = 0;
     player.airborne = false;
-    player.jumpY = 0;
-    player.jumpV = 0;
     player.hitVX = 0;
     player.hitVZ = 0;
     player.hitCool = 0;
@@ -1042,14 +1078,16 @@ export function createGame(canvas) {
         body.hitCool = 0.35;
         body.heading = Math.atan2(dirX, dirZ);
         if (body === player) {
-          body.jumpY = 0;
-          body.jumpV = 0;
+          body.vy = 0;
           body.airborne = false;
         }
         if (severity >= DOWN_SPEED) {
           // Fling them off the ground; a fast car throws them much farther.
-          body.jumpV = Math.min(9, impact * 0.6);
-          body.jumpY = Math.max(body.jumpY || 0, 0.02);
+          // The body is given a vertical speed and left to gravity, so it comes
+          // down wherever the ground under it has got to - which off the edge
+          // of the hill is not where it was hit.
+          body.vy = Math.min(9, impact * 0.6);
+          body.airborne = body.vy > 0;
         }
         // The car rocks as it runs over the body.
         const sideHit = (dx * Math.cos(vehicle.heading)
@@ -1095,7 +1133,7 @@ export function createGame(canvas) {
                 // else stands on, tilted the way the ground leans there.
                 normal: world.terrain.normalAt(body.x, body.z),
                 vx: body.hitVX,
-                vy: body.jumpV,
+                vy: body.vy,
                 vz: body.hitVZ,
                 colliders: world.colliders,
               });
@@ -1148,7 +1186,14 @@ export function createGame(canvas) {
         }
       }
     }
-    for (let i = 0; i < people.length; i += 1) syncPerson(people[i].body, people[i].actor);
+    for (let i = 0; i < people.length; i += 1) {
+      const { body, actor } = people[i];
+      // Pushed apart sideways only: where their feet are is decided by the
+      // ground and by gravity, not by the shove.
+      actor.x = body.x;
+      actor.z = body.z;
+      if (actor.group) actor.group.position.set(body.x, actor.group.position.y, body.z);
+    }
   }
 
   function tickBodies(dt) {
@@ -1164,8 +1209,6 @@ export function createGame(canvas) {
         body.z = ragg.z;
         body.hitVX = 0;
         body.hitVZ = 0;
-        body.jumpY = 0;
-        body.jumpV = 0;
         syncPerson(body, actor);
       }
       const hvx = body.hitVX || 0;
@@ -1184,18 +1227,14 @@ export function createGame(canvas) {
           body.hitVX = 0;
           body.hitVZ = 0;
         }
-        syncPerson(body, actor);
       }
+      // Where the feet are. Everyone who is not in the engine's hands is put
+      // through the same rule once a frame, after they have walked, been
+      // shoved or been thrown: gravity takes them down, the ground catches
+      // them, and only the ground falling away faster than they could fall
+      // leaves them in the air.
+      settlePerson(body, actor, dt);
       if (!body.dead && !(body.down > 0)) continue;
-      if (body.jumpY > 0 || body.jumpV > 0) {
-        body.jumpV = (body.jumpV || 0) - GRAVITY * dt;
-        body.jumpY = (body.jumpY || 0) + body.jumpV * dt;
-        if (body.jumpY <= 0) {
-          body.jumpY = 0;
-          body.jumpV = 0;
-        }
-        syncPerson(body, actor);
-      }
       if (body.bleed > 0) body.bleed -= dt;
       else {
         blood.drip(body.x, body.z, world.ground(body.x, body.z));
@@ -1268,9 +1307,8 @@ export function createGame(canvas) {
 
   function enterCar() {
     mode = 'drive';
-    player.jumpY = 0;
-    player.jumpV = 0;
     player.airborne = false;
+    player.vy = 0;
     player.attack = 0;
     hero.group.attach(player.group);
     // The NPC who was behind the wheel gives up the seat to the player.
@@ -1318,14 +1356,21 @@ export function createGame(canvas) {
     }
     scene.attach(player.group);
     mode = 'foot';
-    player.jumpY = 0;
-    player.jumpV = 0;
     player.airborne = false;
+    player.vy = 0;
     player.attack = 0;
     player.x = spot.x;
     player.z = spot.z;
     player.heading = Math.atan2(vehicle.x - spot.x, vehicle.z - spot.z);
-    player.group.position.set(spot.x, world.ground(spot.x, spot.z), spot.z);
+    // Stepping out of a car puts the feet on the ground beside it, and does not
+    // drop the character from the height of the seat: the car may be on a
+    // slope, and the ground under the door is what the feet stand on.
+    player.y = world.ground(spot.x, spot.z);
+    player.groundY = player.y;
+    player.vy = 0;
+    player._px = spot.x;
+    player._pz = spot.z;
+    player.group.position.set(spot.x, player.y, spot.z);
     player.group.rotation.set(0, player.heading, 0);
     setPose(player, 'stand');
     player.parts.leftLeg.visible = true;
@@ -1352,22 +1397,17 @@ export function createGame(canvas) {
   // stands below their feet is a wall they are already above, and a wall they
   // have jumped above is one they can pass.
   function playerSpan() {
-    const feet = world.ground(player.x, player.z) + player.jumpY;
+    const feet = player.y ?? world.ground(player.x, player.z);
     return { min: feet, max: feet + BODY_SPAN };
   }
 
   function updateJump(dt) {
+    // A jump is a vertical speed given to the feet, not a height carried above
+    // the ground: the ground is left behind, so a jump off a bank lands at the
+    // bottom of the bank and not on top of the ground under the jump.
     if (input.consume('brake') && !player.airborne) {
       player.airborne = true;
-      player.jumpV = JUMP_SPEED;
-    }
-    if (!player.airborne) return;
-    player.jumpV -= GRAVITY * dt;
-    player.jumpY += player.jumpV * dt;
-    if (player.jumpY <= 0) {
-      player.jumpY = 0;
-      player.jumpV = 0;
-      player.airborne = false;
+      player.vy = JUMP_SPEED;
     }
   }
 
@@ -1424,11 +1464,6 @@ export function createGame(canvas) {
     );
     player.x = step.x;
     player.z = step.z;
-    player.group.position.set(
-      player.x,
-      world.ground(player.x, player.z) + player.jumpY,
-      player.z,
-    );
     animateActor(player, speed, time, dt);
   }
 
@@ -1459,7 +1494,6 @@ export function createGame(canvas) {
     );
     player.x = step.x;
     player.z = step.z;
-    player.group.position.set(player.x, world.ground(player.x, player.z), player.z);
     player.heading = Math.atan2(dx, dz);
     player.group.rotation.y = player.heading;
     animateActor(player, speed, time, dt);
@@ -1637,7 +1671,6 @@ export function createGame(canvas) {
   function updatePeds(dt, time) {
     for (const ped of peds) {
       if (ped.dead || ped.down > 0 || ped.pose === 'getup') {
-        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         if (!ped.dead && ped.down <= 0) animateActor(ped, 0, time, dt);
         continue;
@@ -1656,7 +1689,6 @@ export function createGame(canvas) {
         ped.x = next.x;
         ped.z = next.z;
         ped.heading = Math.atan2(ped.stunX, ped.stunZ);
-        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         animateActor(ped, run, time + ped.x, dt);
         continue;
@@ -1679,7 +1711,6 @@ export function createGame(canvas) {
         ped.x = next.x;
         ped.z = next.z;
         ped.heading = Math.atan2(ax / len, az / len);
-        ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
         ped.group.rotation.y = ped.heading;
         animateActor(ped, run, time + ped.x, dt);
         continue;
@@ -1710,7 +1741,6 @@ export function createGame(canvas) {
       ped.x = next.x;
       ped.z = next.z;
       ped.heading = Math.atan2(dx, dz);
-      ped.group.position.set(ped.x, world.ground(ped.x, ped.z), ped.z);
       ped.group.rotation.y = ped.heading;
       animateActor(ped, ped.speed, time + ped.x, dt);
     }
@@ -1770,10 +1800,14 @@ export function createGame(canvas) {
     const targetX = driving ? hero.x : player.x;
     const targetZ = driving ? hero.z : player.z;
     const gy = world.ground(targetX, targetZ);
+    // What the camera looks at is the body's own height, not the ground's: a
+    // person who has jumped, or stepped off a bank and not landed yet, is above
+    // the ground under them, and the camera goes with them.
+    const feet = mode === 'foot' ? (player.y ?? gy) : gy;
     let camYaw = yaw;
     let camPitch = pitch;
     let dist = driving ? 10.5 : started ? 6.4 : 12.5;
-    let lookY = (driving ? 1.15 : started ? 1.35 : 4.2) + gy;
+    let lookY = (driving ? 1.15 : started ? 1.35 : 4.2) + feet;
     // The character and the windshield would fill the first-person view.
     player.group.visible = !(started && view === 'first');
     if (hero?.windshield) {
@@ -1784,7 +1818,7 @@ export function createGame(canvas) {
     } else if (view === 'first' && mode === 'foot') {
       // Eyes in the character's head: the camera looks where the mouse points.
       camera.up.set(0, 1, 0);
-      const eyeY = gy + player.jumpY + 1.62;
+      const eyeY = (player.y ?? gy) + 1.62;
       camera.position.set(player.x, eyeY, player.z);
       camReady = true;
       const cp = Math.cos(pitch);
@@ -1853,7 +1887,7 @@ export function createGame(canvas) {
     const horiz = Math.cos(camPitch) * dist;
     desired.set(
       targetX - Math.sin(camYaw) * horiz,
-      Math.max(gy + 0.45, lookY + Math.sin(camPitch) * dist),
+      Math.max(feet + 0.45, lookY + Math.sin(camPitch) * dist),
       targetZ - Math.cos(camYaw) * horiz,
     );
     if (started) avoidWalls(targetX, lookY, targetZ, desired);

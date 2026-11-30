@@ -1502,6 +1502,54 @@ export const VEHICLE_COLORS = {
 
 const footprints = new Map();
 
+// What each kind of car is like under the right foot, and what it weighs.
+//
+// Until this was written down every car accelerated at the same rate, braked at
+// the same rate, and stopped at the same top speed, and its mass was guessed
+// from its size - which made a bus and a hatchback much the same thing to drive
+// and much the same thing to hit. These are the numbers a vehicle behaves by:
+//
+//   mass      in tonnes, and the one number the collision code uses. A bus is
+//             eleven times a hatchback, which is what a bus is.
+//   accel     how hard the engine pushes, in metres per second squared, when
+//             the throttle is buried. A sports car is twice a van.
+//   maxSpeed  the fastest it will go, in metres per second. Sixteen is what the
+//             whole game was tuned at, so the sedan keeps it.
+//   reverse   the fastest it will back up.
+//   brake     how hard the pedal takes speed off, in metres per second squared.
+//   turn      how fast it changes heading at full lock, before the speed factor
+//             and the grip of the surface are applied.
+//   inertia   how hard it is to spin about its own centre: `mass * k`, where `k`
+//             is the square of the radius the mass is spread over. A long car
+//             resists turning more than a short one, and it is what makes being
+//             hit off-centre turn a car rather than slide it.
+const VEHICLE_PROPERTIES = {
+  sedan: { mass: 1.5, accel: 9.5, maxSpeed: 16, reverse: 5.5, brake: 22, turn: 1.45, inertia: 1.0 },
+  taxi: { mass: 1.6, accel: 9.2, maxSpeed: 15.5, reverse: 5.5, brake: 21, turn: 1.42, inertia: 1.0 },
+  hatchback: { mass: 1.1, accel: 9.8, maxSpeed: 15, reverse: 5.5, brake: 23, turn: 1.62, inertia: 0.78 },
+  suv: { mass: 2.4, accel: 8.4, maxSpeed: 15.5, reverse: 5.2, brake: 20, turn: 1.3, inertia: 1.5 },
+  pickup: { mass: 2.2, accel: 8.0, maxSpeed: 14.5, reverse: 5.0, brake: 19, turn: 1.26, inertia: 1.55 },
+  sports: { mass: 1.3, accel: 14.5, maxSpeed: 22, reverse: 6.0, brake: 26, turn: 1.75, inertia: 0.9 },
+  van: { mass: 2.6, accel: 6.8, maxSpeed: 13.5, reverse: 4.8, brake: 18, turn: 1.18, inertia: 1.7 },
+  bus: { mass: 12.0, accel: 4.2, maxSpeed: 12, reverse: 3.8, brake: 12, turn: 0.85, inertia: 6.2 },
+  truck: { mass: 6.5, accel: 5.2, maxSpeed: 12.5, reverse: 4.2, brake: 14, turn: 1.0, inertia: 3.4 },
+  ambulance: { mass: 3.4, accel: 7.2, maxSpeed: 15, reverse: 4.8, brake: 19, turn: 1.2, inertia: 2.0 },
+  firetruck: { mass: 9.0, accel: 4.8, maxSpeed: 12.5, reverse: 4.0, brake: 13, turn: 0.92, inertia: 4.6 },
+  police: { mass: 1.7, accel: 12.0, maxSpeed: 19, reverse: 5.5, brake: 24, turn: 1.55, inertia: 1.05 },
+};
+
+// The properties of a type, falling back to the sedan's for a type nobody wrote
+// down, so a map with a new car in it still drives.
+export function vehicleProperties(type) {
+  return VEHICLE_PROPERTIES[type] ?? VEHICLE_PROPERTIES.sedan;
+}
+
+let vehicleCount = 0;
+function nextVehicleId() {
+  vehicleCount += 1;
+  return vehicleCount;
+}
+
 // The highest point of a car above its origin: the highest thing that can be
 // stood on, or its roof if it has no decks written down.
 function topOf(vehicle) {
@@ -1597,6 +1645,9 @@ export function createVehicle(cfg) {
   const state = {
     group,
     type,
+    // A number of its own, so two cars can be remembered as a pair without
+    // comparing the objects themselves.
+    id: nextVehicleId(),
     driveable: !!cfg.driveable,
     x: cfg.x,
     z: cfg.z,
@@ -1610,8 +1661,8 @@ export function createVehicle(cfg) {
     // What can be stood on: the bonnet, the roof, the boot, as built. See
     // `deckAt`, which answers with the highest one at a point on the car.
     decks: built.decks ?? [],
-    // Rough momentum proxy: bigger bodies push smaller ones around.
-    mass: Math.max(3, built.length * built.width * 0.75),
+    // What it weighs and how it drives. See VEHICLE_PROPERTIES.
+    ...vehicleProperties(type),
     knockVX: 0,
     knockVZ: 0,
     knockSpin: 0,

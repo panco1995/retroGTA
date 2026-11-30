@@ -266,7 +266,9 @@ export function createTraffic({
     if (obstacleAhead(vehicle)) target = 0;
 
     const diff = target - vehicle.speed;
-    const rate = diff > 0 ? 5.5 : 11;
+    // Its own engine and its own brakes, so a bus in traffic pulls away from a
+    // corner much more slowly than a taxi does.
+    const rate = diff > 0 ? vehicle.accel * 0.58 : vehicle.brake * 0.5;
     vehicle.speed = Math.max(0, vehicle.speed + clamp(diff, -rate * dt, rate * dt));
     vehicle.braking = target === 0 && vehicle.speed > 0.15;
 
@@ -285,7 +287,7 @@ export function createTraffic({
     const enteredCar = blocker
       && !blockingVehicle(vehicle, vehicle.x, vehicle.z, vehicle.heading);
     if (enteredCar) {
-      if (onImpact) onImpact(vehicle, blocker);
+      if (onImpact) onImpact(vehicle, blocker, dt);
       vehicle.speed = Math.max(0, vehicle.speed - 14 * dt);
       vehicle.braking = vehicle.speed > 0.15;
       vehicle.steer = clamp(turn * 2.2, -0.5, 0.5);

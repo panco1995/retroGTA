@@ -45,6 +45,10 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Also.** Momentum in car crashes. Radar minimap and a full-island map (M). A HUD that stays out of the way: a speed reading, a toast for what just happened, and nothing that names a key. Main and pause menus with shared settings: language, camera, rebindable keys. Collection gallery of every vehicle, pedestrian, street prop and building. Cheats. English and Chinese.
 
+**Cars that are different under the foot.** Every type has its own mass, engine, top speed, reverse, brakes and inertia: a sports car pulls twice as hard as a van and tops out half again as fast, and a bus takes eleven hatchbacks' weight and turns like it. The numbers are in one table, `VEHICLE_PROPERTIES`, so a new car is a row.
+
+**Crashes that behave.** Two cars meeting push each other apart by the depth they overlap, so neither ends up inside the other, and they exchange an impulse at the point they met: a head-on hit sends them both backwards without turning either, and one that lands off centre swings both cars round it. What each car gets is its share, set by its weight and its inertia, so a bus shoves a hatchback aside and is barely slowed by it.
+
 ## Run
 
 Node.js 18 or newer.
@@ -200,7 +204,7 @@ The crowd reacts to traffic: it waits at the curb, hurries across when a car app
 | `src/prop-physics.js` | Street furniture thrown by a car: how it flies, lands, blocks the road it lands on |
 | `src/ragdoll.js` | A knocked-down person: every joint a body, the seams constraints |
 | `src/shocks.js` | Sparks from a lamp post that has been knocked down |
-| `src/vehicle.js` | The 12 vehicle builders, driving state, wheels and suspension, and what can be stood on |
+| `src/vehicle.js` | The 12 vehicle builders, what each one weighs and how it drives, the wheels and suspension, and what can be stood on |
 | `src/actor.js` | The person model: joints merged per material, walk, seated and down poses |
 | `src/npc.js` | Pedestrian kinds, the sidewalk graph, the streamed crowd |
 | `src/traffic.js` | Block lane loops, ambient traffic, car following |

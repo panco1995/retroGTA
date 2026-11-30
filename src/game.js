@@ -7,6 +7,7 @@ import {
   circleExitsFromObb,
   moveCircle,
   nearby,
+  obbContact,
   obbHitsCircle,
   obbHitsObb,
   vehicleBlockedBy,
@@ -283,7 +284,7 @@ export function createGame(canvas) {
     camera,
     getFocus: () => (mode === 'drive' ? hero : player),
     getTarget: () => approach?.vehicle ?? null,
-    onImpact: (a, b) => bounceVehicles(a, b),
+    onImpact: (a, b, dt) => bounceVehicles(a, b, dt),
     // An ambient car runs into the street furniture as well.
     onHitProp: (vehicle, prop, dt) => {
       const [vx, vz] = vehicleVelocity(vehicle);
@@ -739,43 +740,13 @@ export function createGame(canvas) {
   // Momentum transfer when the player's car runs into another car: the hit car
   // is shoved by the closing speed and mass ratio, and the player's car loses
   // speed in proportion to how heavy the other car is.
-  function impactVehicle(other) {
-    const dx = other.x - hero.x;
-    const dz = other.z - hero.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    const nx = dx / dist;
-    const nz = dz / dist;
-    const hvx = Math.sin(hero.heading) * hero.speed;
-    const hvz = Math.cos(hero.heading) * hero.speed;
-    const ovx = Math.sin(other.heading) * (other.speed || 0);
-    const ovz = Math.cos(other.heading) * (other.speed || 0);
-    const closing = (hvx - ovx) * nx + (hvz - ovz) * nz;
-    if (closing <= 0.3) return;
-    const mA = hero.mass;
-    const mB = other.mass;
-    const impulse = (closing * mA * mB) / (mA + mB);
-    const forward = Math.sin(hero.heading) * nx + Math.cos(hero.heading) * nz;
-    hero.speed -= (impulse / mA) * forward;
-    const push = Math.min(10, impulse / mB);
-    const otherForward = Math.sin(other.heading) * nx + Math.cos(other.heading) * nz;
-    const side = (hero.x - other.x) * Math.cos(other.heading)
-      - (hero.z - other.z) * Math.sin(other.heading);
-    if (other.traffic) {
-      other.speed = THREE.MathUtils.clamp(
-        other.speed + push * Math.max(0, otherForward), 0, 14,
-      );
-      other.shoveX = THREE.MathUtils.clamp(other.shoveX + nx * push * 0.16, -1.2, 1.2);
-      other.shoveZ = THREE.MathUtils.clamp(other.shoveZ + nz * push * 0.16, -1.2, 1.2);
-      other.shoveYaw = THREE.MathUtils.clamp(
-        other.shoveYaw - side * push * 0.012, -0.28, 0.28,
-      );
-    } else if (!other.inUse) {
-      other.knockVX += nx * push;
-      other.knockVZ += nz * push;
-      other.knockSpin = THREE.MathUtils.clamp(
-        other.knockSpin - side * push * 0.18, -3, 3,
-      );
-    }
+  // A car the player has run into. It is the same collision as any other two
+  // cars, so it goes through the same code: push apart, exchange an impulse at
+  // the corner they met at, turn both. What is particular to the player is that
+  // their speed belongs to the wheel, so `applyBounce` and `spinVehicle` give
+  // them their share as a change of speed and a nudge of the nose.
+  function impactVehicle(other, dt) {
+    bounceVehicles(hero, other, dt);
   }
 
   function vehicleVelocity(vehicle) {
@@ -814,20 +785,146 @@ export function createGame(canvas) {
     }
   }
 
-  // Two cars that touch exchange momentum along the line between them.
-  function bounceVehicles(a, b) {
-    const dx = a.x - b.x;
-    const dz = a.z - b.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    const nx = dx / dist;
-    const nz = dz / dist;
+  // Two cars that touch: push them apart, and exchange momentum where they met.
+  //
+  // This used to compare the two speeds along the line between their centres and
+  // add a share of the closing speed to each. Three things were wrong with that,
+  // and all three showed up as soon as two cars met:
+  //
+  //   - nothing moved them apart, so for the frame or two the code took to react
+  //     they were inside each other, and a car pushed into a parked one could
+  //     end up several tenths of a metre through it;
+  //   - the line between the centres is not the line of contact. Two cars
+  //     meeting corner to corner were pushed along a line neither of their sides
+  //     lay on;
+  //   - nothing turned them. A car hit on its corner should swing round it, and
+  //     instead it was given a spin rate by hand, so it pirouetted on the spot.
+  //
+  // What is here is a collision between two bodies that have mass and a moment
+  // of inertia. The contact gives a normal and a depth; the depth pushes them
+  // apart in proportion to how light each one is, and the normal carries an
+  // impulse that changes both their speeds and, because it is applied at the
+  // point they met rather than at their middles, turns them both.
+  //
+  // The impulse is given once per contact, not once per frame. Two cars still
+  // touching the frame after they met are separating, and an impulse every frame
+  // of a long scrape spun them round and round - a car with its nose against
+  // another's flank went round by more than a full turn.
+  const RESTITUTION = 0.12;
+  const contact = { nx: 0, nz: 0, depth: 0 };
+  function bounceVehicles(a, b, dt) {
+    if (!obbContact(
+      a.x, a.z, a.heading, a.length / 2, a.width / 2,
+      b.x, b.z, b.heading, b.length / 2, b.width / 2,
+      contact,
+    )) {
+      // Apart again: the next touch is a new one and gets its own impulse.
+      releaseContact(a, b);
+      return;
+    }
+
+    const { nx, nz, depth } = contact;
+
+    // Out of each other first, so that neither is left inside the other while
+    // the impulse is worked out. A heavier car gives less ground. This runs
+    // every frame of a contact, because it is what keeps them apart.
+    const shareA = b.mass / (a.mass + b.mass);
+    const shareB = a.mass / (a.mass + b.mass);
+    moveApart(a, -nx * depth * shareA, -nz * depth * shareA);
+    moveApart(b, nx * depth * shareB, nz * depth * shareB);
+
+    if (touching(a, b)) return;
+    rememberContact(a, b);
+
+    // Where the impulse lands, as an offset from each car's own centre. That
+    // offset crossed with the normal is the lever that turns the car: a force
+    // through the middle of a car does not turn it, and one landing on a corner
+    // does.
+    const contactX = (a.x + b.x) / 2;
+    const contactZ = (a.z + b.z) / 2;
+    const leverA = (contactX - a.x) * nz - (contactZ - a.z) * nx;
+    const leverB = (contactX - b.x) * nz - (contactZ - b.z) * nx;
+
     const [avx, avz] = vehicleVelocity(a);
     const [bvx, bvz] = vehicleVelocity(b);
+    // The normal points from a towards b, so the two are closing when a is
+    // moving along it faster than b is.
     const closing = (avx - bvx) * nx + (avz - bvz) * nz;
-    if (closing >= -0.3) return;
-    const impulse = (-closing * a.mass * b.mass) / (a.mass + b.mass);
-    applyBounce(a, nx * (impulse / a.mass), nz * (impulse / a.mass));
-    applyBounce(b, -nx * (impulse / b.mass), -nz * (impulse / b.mass));
+    if (closing <= 0) return;
+
+    // The impulse two bodies exchange along a normal, with each one's resistance
+    // to being spun by a force off its centre: `1/m + (r x n)^2 / I`.
+    const spinA = leverA * leverA / Math.max(0.2, a.inertia);
+    const spinB = leverB * leverB / Math.max(0.2, b.inertia);
+    const j = ((1 + RESTITUTION) * closing)
+      / (1 / a.mass + 1 / b.mass + spinA + spinB);
+
+    // a is pushed back along the normal, b forward along it; `applyBounce` puts
+    // it into whichever kind of body each car is.
+    applyBounce(a, -nx * j / a.mass, -nz * j / a.mass);
+    applyBounce(b, nx * j / b.mass, nz * j / b.mass);
+
+    // And the turn, which is the impulse working about each car's own centre.
+    spinVehicle(a, leverA * j / Math.max(0.2, a.inertia), dt);
+    spinVehicle(b, -leverB * j / Math.max(0.2, b.inertia), dt);
+  }
+
+  // The pairs that have already exchanged an impulse and have not yet come
+  // apart. A pair is remembered for a second at most, so a scrape that lasts
+  // longer than that gets a second impulse rather than none at all.
+  const recentContacts = new Map();
+  const CONTACT_MEMORY = 1;
+  function pairKey(a, b) {
+    return a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
+  }
+  function touching(a, b) {
+    const at = recentContacts.get(pairKey(a, b));
+    return at !== undefined && elapsed - at < CONTACT_MEMORY;
+  }
+  function rememberContact(a, b) {
+    recentContacts.set(pairKey(a, b), elapsed);
+  }
+  function releaseContact(a, b) {
+    recentContacts.delete(pairKey(a, b));
+  }
+
+  // Shoves a car a little, without changing where it is pointing, and leaves the
+  // rest to the ground and the walls. The driven car is put back on the road it
+  // is on; a parked one slides; a traffic car keeps to its lane and takes the
+  // shove as an offset it eases out of.
+  function moveApart(vehicle, ix, iz) {
+    if (vehicle === hero && mode === 'drive') {
+      vehicle.x += ix;
+      vehicle.z += iz;
+      vehicle.collider();
+      return;
+    }
+    if (vehicle.traffic) {
+      vehicle.shoveX = THREE.MathUtils.clamp(vehicle.shoveX + ix, -1.2, 1.2);
+      vehicle.shoveZ = THREE.MathUtils.clamp(vehicle.shoveZ + iz, -1.2, 1.2);
+      return;
+    }
+    vehicle.x += ix;
+    vehicle.z += iz;
+    vehicle.collider();
+  }
+
+  // Turns a car about its own centre, at a rate in radians per second.
+  //
+  // A car the player is driving is not turned by a crash: the wheel is theirs,
+  // and a hit that spun it would take the steering away. It gets a nudge instead,
+  // which the wheel steers back out of - enough to feel, not enough to fight.
+  function spinVehicle(vehicle, rate, dt) {
+    if (!rate) return;
+    if (vehicle === hero && mode === 'drive') {
+      vehicle.heading += rate * dt * 0.35;
+      return;
+    }
+    if (vehicle.traffic) {
+      vehicle.shoveYaw = THREE.MathUtils.clamp(vehicle.shoveYaw + rate * dt * 0.3, -0.28, 0.28);
+      return;
+    }
+    vehicle.knockSpin = THREE.MathUtils.clamp((vehicle.knockSpin || 0) + rate, -3.5, 3.5);
   }
 
   // Parked and free cars slide from an impact, slowing on friction and
@@ -857,51 +954,51 @@ export function createGame(canvas) {
         continue;
       }
       knockCols.vehicle = vehicle;
-      const nx = vehicle.x + vx * dt;
-      const blockX = vehicleBlockedBy(
-        nx, vehicle.z, vehicle.heading, vehicle.length, vehicle.width, knockCols, null,
-      );
-      if (!blockX) {
-        vehicle.x = nx;
-      } else {
-        const other = hitVehicleAt(vehicle, nx, vehicle.z);
-        if (other) bounceVehicles(vehicle, other);
-        else {
-          const keep = smashProp(vehicle, blockX, dt, nx, vehicle.z);
+      // Turn first, then move, so that a car swinging its tail out runs into
+      // what the tail swings into rather than sliding through it.
+      vehicle.heading += spin * dt;
+
+      // The move is one axis at a time, so a car that is stopped by something
+      // slides along it rather than stopping dead. Each axis that is blocked is
+      // then separated, so nothing is left overlapping.
+      const steps = [[vx * dt, 0], [0, vz * dt]];
+      for (const [sx, sz] of steps) {
+        if (sx === 0 && sz === 0) continue;
+        const nx = vehicle.x + sx;
+        const nz = vehicle.z + sz;
+        const block = vehicleBlockedBy(
+          nx, nz, vehicle.heading, vehicle.length, vehicle.width, knockCols, null,
+        );
+        if (!block) {
+          vehicle.x = nx;
+          vehicle.z = nz;
+          continue;
+        }
+        const other = hitVehicleAt(vehicle, nx, nz);
+        if (other) {
+          bounceVehicles(vehicle, other, dt);
+        } else {
+          const keep = smashProp(vehicle, block, dt, nx, nz);
           if (keep === null) {
-            vehicle.knockVX = -vx * 0.25;
+            if (sx) vehicle.knockVX = -vx * 0.25;
+            if (sz) vehicle.knockVZ = -vz * 0.25;
             vehicle.bounce = Math.max(vehicle.bounce, 0.06);
           } else {
             vehicle.x = nx;
-            vehicle.knockVX *= keep;
-          }
-        }
-      }
-      const nz = vehicle.z + vz * dt;
-      const blockZ = vehicleBlockedBy(
-        vehicle.x, nz, vehicle.heading, vehicle.length, vehicle.width, knockCols, null,
-      );
-      if (!blockZ) {
-        vehicle.z = nz;
-      } else {
-        const other = hitVehicleAt(vehicle, vehicle.x, nz);
-        if (other) bounceVehicles(vehicle, other);
-        else {
-          const keep = smashProp(vehicle, blockZ, dt, vehicle.x, nz);
-          if (keep === null) {
-            vehicle.knockVZ = -vz * 0.25;
-            vehicle.bounce = Math.max(vehicle.bounce, 0.06);
-          } else {
             vehicle.z = nz;
-            vehicle.knockVZ *= keep;
+            if (sx) vehicle.knockVX *= keep;
+            if (sz) vehicle.knockVZ *= keep;
           }
         }
       }
-      vehicle.heading += spin * dt;
-      const damp = Math.exp(-2.4 * dt);
-      vehicle.knockVX *= damp;
-      vehicle.knockVZ *= damp;
-      vehicle.knockSpin *= Math.exp(-3.2 * dt);
+
+      // Sliding on its own tyres, not on ice. The friction that stops a knocked
+      // car is the ground's, and a heavy one stops sooner: the same shove moves
+      // a hatchback much further than a bus.
+      const rub = Math.exp(-(1.9 + vehicle.mass * 0.16) * dt);
+      vehicle.knockVX *= rub;
+      vehicle.knockVZ *= rub;
+      vehicle.knockSpin *= Math.exp(-2.6 * dt);
       if (Math.hypot(vehicle.knockVX, vehicle.knockVZ) < 0.05) {
         vehicle.knockVX = 0;
         vehicle.knockVZ = 0;
@@ -1126,7 +1223,11 @@ export function createGame(canvas) {
         const along = Math.max(0.4, (dx / dist) * dirX + (dz / dist) * dirZ);
         const impact = carSpeed * along;
         if (impact < BUMP_SPEED) continue;
-        const severity = impact * Math.sqrt(vehicle.mass / 8);
+        // How hard the body was hit, scaled by what hit it: a bus at walking
+        // pace is a great deal worse than a hatchback at the same speed. The
+        // divisor is the weight of an ordinary car, so a sedan hitting at a
+        // given speed is the case the thresholds were tuned on.
+        const severity = impact * Math.sqrt(vehicle.mass / 1.9);
         const impulse = impact * (vehicle.mass / (vehicle.mass + PERSON_MASS)) * 0.7;
         body.hitVX = dirX * Math.min(12, impulse / PERSON_MASS);
         body.hitVZ = dirZ * Math.min(12, impulse / PERSON_MASS);
@@ -1654,10 +1755,12 @@ export function createGame(canvas) {
     // on a keyboard, the jump key on a pad), and it only ever scrubs speed off
     // and stops at zero rather than pushing the car the other way.
     hero.braking = input.brake && Math.abs(hero.speed) > 0.2;
-    const accel = throttle > 0 ? 9.5 : 7.5;
+    // The engine and the pedal are the car's own: a sports car reaches its
+    // throttle much harder than a bus does, and stops harder too.
+    const accel = throttle > 0 ? hero.accel : hero.accel * 0.79;
     hero.speed += throttle * accel * dt;
     if (hero.braking) {
-      const drop = 22 * dt;
+      const drop = hero.brake * dt;
       hero.speed = Math.abs(hero.speed) <= drop ? 0 : hero.speed - Math.sign(hero.speed) * drop;
     }
     // The ground under the car decides how much of the engine's push it keeps,
@@ -1675,7 +1778,7 @@ export function createGame(canvas) {
     const slow = (surf - 1) * 0.16;
     if (slow > 0) hero.speed -= hero.speed * slow * dt;
     if (coasting && !hero.braking && Math.abs(hero.speed) < 0.18) hero.speed = 0;
-    hero.speed = THREE.MathUtils.clamp(hero.speed, -5.5, 16);
+    hero.speed = THREE.MathUtils.clamp(hero.speed, -hero.reverse, hero.maxSpeed);
 
     const rolling = Math.abs(hero.speed) > 0.25;
     const speedFactor = THREE.MathUtils.clamp(Math.abs(hero.speed) / 2.4, 0, 1);
@@ -1683,7 +1786,7 @@ export function createGame(canvas) {
     // less: it ploughs on the way it was going instead of carving.
     const high = 1 / (1 + Math.abs(hero.speed) * 0.045);
     if (rolling) {
-      hero.heading += steerInput * 1.45 * speedFactor * high * grip
+      hero.heading += steerInput * hero.turn * speedFactor * high * grip
         * (hero.speed >= 0 ? 1 : -1) * dt;
     }
     hero.steer = steerInput * 0.38;
@@ -1734,7 +1837,7 @@ export function createGame(canvas) {
         }
       }
     }
-    if (hitCar) impactVehicle(hitCar);
+    if (hitCar) impactVehicle(hitCar, dt);
     hero.collider();
 
     settleOnGround(world.terrain, hero, dt);

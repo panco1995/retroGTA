@@ -69,6 +69,21 @@ function obbHitsAabb(x, z, heading, halfL, halfW, box) {
 }
 
 export function obbHitsObb(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, bHalfL, bHalfW) {
+  return obbContact(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, bHalfL, bHalfW, null) !== null;
+}
+
+// How two oriented boxes overlap: the axis of least penetration, how far they
+// have to be pushed apart along it, and where they touch.
+//
+// This is the separating axis test with the answer kept instead of thrown away.
+// Of the four axes that have to be tested - each box's own two - the one with
+// the least overlap is the one they are really apart along, and pushing along it
+// is the shortest way out of each other. That is what a collision needs: a
+// direction, a depth, and a point to apply a force at.
+//
+// The normal points from `a` towards `b`, so moving `b` along `normal * depth`
+// (and `a` back along `-normal * depth`, weighted by mass) separates them.
+export function obbContact(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, bHalfL, bHalfW, out = {}) {
   const afx = Math.sin(aHeading);
   const afz = Math.cos(aHeading);
   const arx = Math.cos(aHeading);
@@ -80,17 +95,31 @@ export function obbHitsObb(ax, az, aHeading, aHalfL, aHalfW, bx, bz, bHeading, b
   const axes = [[afx, afz], [arx, arz], [bfx, bfz], [brx, brz]];
   const dx = bx - ax;
   const dz = bz - az;
-  for (let i = 0; i < 4; i++) {
+  let best = Infinity;
+  let nx = 0;
+  let nz = 0;
+  for (let i = 0; i < 4; i += 1) {
     const axisX = axes[i][0];
     const axisZ = axes[i][1];
-    const dist = Math.abs(dx * axisX + dz * axisZ);
+    const dist = dx * axisX + dz * axisZ;
     const reach = Math.abs(afx * axisX + afz * axisZ) * aHalfL
       + Math.abs(arx * axisX + arz * axisZ) * aHalfW
       + Math.abs(bfx * axisX + bfz * axisZ) * bHalfL
       + Math.abs(brx * axisX + brz * axisZ) * bHalfW;
-    if (dist >= reach) return false;
+    if (Math.abs(dist) >= reach) return null;
+    const depth = reach - Math.abs(dist);
+    if (depth < best) {
+      best = depth;
+      const sign = dist < 0 ? -1 : 1;
+      nx = axisX * sign;
+      nz = axisZ * sign;
+    }
   }
-  return true;
+  if (!out) return { nx, nz, depth: best };
+  out.nx = nx;
+  out.nz = nz;
+  out.depth = best;
+  return out;
 }
 
 // Ways out of a vehicle rectangle, nearest first. Null when the circle is already clear.

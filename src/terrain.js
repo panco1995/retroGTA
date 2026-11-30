@@ -34,10 +34,20 @@ const FALL_ESCAPE = 30;
 // frame the height changed, which is what stops a seam in the map from reading
 // as the nose snapping down.
 const LEAN_LAG = 0.09;
-// How long a car in the air takes to nose over to follow its own fall. Longer
-// than the wheels take, because there is nothing pushing it round: a car thrown
-// off a crest keeps the nose it left with and comes down on it.
-const AIR_LEAN_LAG = 0.6;
+// How far a car with nothing under its wheels noses over, in radians, and how
+// fast. A car in the air turns about its side axis slowly, and a nose-down car
+// reads as hanging rather than falling; forty degrees is already more than a
+// car has ever sat at on any road here, and past it the body is diving.
+//
+// This is what a thrown car does with its own pitch: it keeps the nose it left
+// the ground with and drops it a little, rather than being levelled to the
+// ground under it. A car in the air has no ground under it to be levelled to.
+const AIR_NOSE_DROP = 0.55;
+const AIR_PITCH_LIMIT = 0.7;
+// How long a car that has come down on its nose takes to fall forward onto its
+// wheels, in seconds, and how level it has to be for them to reach the ground.
+const NOSE_SETTLE = 0.12;
+const NOSE_SETTLED = 0.06;
 
 
 // How far either side of a point the height is sampled to work out the lean,
@@ -191,6 +201,14 @@ function springTravel(vehicle) {
   return Math.min(0.22, Math.max(0.1, (vehicle.width ?? 1.8) * 0.07));
 }
 
+// How far below the other wheels a wheel's patch of ground may be and still
+// count as a wheel the car is standing on, in metres. It has to be well past
+// what a slope can do over a wheelbase and well short of what an edge does: a
+// 45% hill over a 2.8 m wheelbase drops a wheel 1.3 m, and the edge of the hill
+// drops one five. One and a half metres is over the back of a slope and under
+// the bottom of a cliff.
+const WHEEL_REACH = 1.5;
+
 export function sitOnWheels(terrain, vehicle, out) {
   const fx = Math.sin(vehicle.heading);
   const fz = Math.cos(vehicle.heading);
@@ -248,12 +266,56 @@ export function sitOnWheels(terrain, vehicle, out) {
   const travel = springTravel(vehicle);
   out.y = average;
 
-  const alongRise = frontH - backH;
-  const acrossRise = rightH - leftH;
+  // Which wheels are really carrying the car.
+  //
+  // Over the edge of a hill the four wheels are not on one piece of ground: the
+  // pair still on the hill is metres above the pair beyond it, and those two
+  // heights are the ground at the bottom of the drop, not ground any wheel is
+  // resting on. A plane fitted through all four is a plane through the cliff
+  // face, and a car that took it on drove off an edge already pitched over by
+  // forty degrees - which is the nose that then went through the bank.
+  //
+  // A wheel is dropped from the fit when it is a long way below the others. The
+  // long way is what separates a cliff from a kerb: a kerb is a wheel pressed
+  // into its spring, and it does lift that corner.
+  const carried = [];
+  for (let i = 0; i < 4; i += 1) {
+    const others = heights.filter((_, j) => j !== i);
+    const rest = others.reduce((a, b) => a + b, 0) / others.length;
+    carried.push(heights[i] >= rest - WHEEL_REACH);
+  }
+  const onGround = carried.filter(Boolean).length;
+
+  // The lean, fitted through one patch of ground per side that has a wheel on
+  // it. With a wheel hanging over an edge, that side follows the wheel that is
+  // still down.
+  //
+  // `side` picks the front pair or the back pair, and the pair of each half;
+  // the height of a side is the average of the wheels on it that are down, or
+  // the one that is down if only one is.
+  function sideHeight(pairs, fallbacks) {
+    const down = pairs
+      .filter(([i, j]) => carried[i] || carried[j])
+      .map(([i, j]) => {
+        if (carried[i] && carried[j]) return (heights[i] + heights[j]) / 2;
+        return carried[i] ? heights[i] : heights[j];
+      });
+    if (down.length === 0) return fallbacks;
+    return down.length === 1 ? [down[0], down[0]] : [down[0], down[1]];
+  }
+
+  const [front, back] = sideHeight([[0, 1], [2, 3]], [frontH, backH]);
+  const [left, right] = sideHeight([[0, 2], [1, 3]], [leftH, rightH]);
+  const alongRise = front - back;
+  const acrossRise = right - left;
   // A rise at the front means the nose is up, which is a negative pitch in the
   // car's own frame, the same convention the rest of the game uses.
   out.pitch = -Math.atan2(alongRise, wheelBase);
   out.roll = Math.atan2(acrossRise, track);
+
+  // With fewer than three wheels on ground there is no plane to fit, and the
+  // caller keeps the lean it had rather than inventing one from the cliff.
+  out.fitted = onGround >= 3;
 
   // Each wheel's spring: how far it is pressed up into the body, given where
   // the body ended up. A wheel over higher ground is pressed further.
@@ -307,7 +369,6 @@ export function settleOnGround(terrain, vehicle, dt = 0) {
   // wheels' own patches of ground are.
   sitOnWheels(terrain, vehicle, _sit);
   const ground = _sit.y;
-
   if (!dt) {
     vehicle.y = ground;
     vehicle.groundY = ground;
@@ -323,15 +384,24 @@ export function settleOnGround(terrain, vehicle, dt = 0) {
   }
 
   const wasAirborne = !!vehicle.airborne;
-  // The ground under the middle of the car, from which the crest is read: it is
-  // not rounded off by the average of four wheels, and a car's own height is.
+  // The ground under the middle of the car: what the crest is read from, and
+  // what decides when the car has left the hill and when it lands. It is not
+  // rounded off by the average of four wheels, and it is not in mid air when
+  // the car straddles an edge.
+  //
+  // The average of the four wheels is where the body sits when all four are on
+  // ground. Over the lip of a hill it is not: two wheels are on the hill and two
+  // are beyond it, and their average is a height in clear air that nothing
+  // stands on. A car taken to that height is a car that has landed in mid air,
+  // and each frame it did, the ground's own lean - read across the edge, with
+  // one wheel up and three down - was taken on as its pitch.
   const bend = terrain.heightAt(vehicle.x, vehicle.z);
   // How fast the car is crossing the ground. A crest thrown a stationary car
   // would be a crest under a car standing still, which does not exist.
   const speed = Math.hypot(vehicle.x - (vehicle.lastX ?? vehicle.x), vehicle.z - (vehicle.lastZ ?? vehicle.z));
   vehicle.lastX = vehicle.x;
   vehicle.lastZ = vehicle.z;
-  followGround(vehicle, ground, dt, {
+  followGround(vehicle, bend, dt, {
     bend,
     heightAt: terrain.heightAt,
     speed: dt > 0 ? speed / dt : 0,
@@ -358,21 +428,159 @@ export function settleOnGround(terrain, vehicle, dt = 0) {
   }
   vehicle.airTime = vehicle.airborne ? (vehicle.airTime ?? 0) + 1 : 0;
 
-  // The lean. On the ground it is the ground's own, taken on over the springs'
-  // travel; in the air it is left behind, and only slowly follows the fall.
+  // The lean.
   //
-  // The landing is the one moment the lean does not wait: the car comes down
-  // with whatever nose it left the ground with, and the wheels under it are on
-  // ground with a different lean. It is not snapped - that is a car whose nose
-  // jumps in one frame - but taken on faster than the air was drifting it, over
-  // the same short time the springs take.
+  // On the ground it is the ground's own, taken on over the springs' travel, so
+  // a seam in the map is not the nose snapping down.
+  //
+  // In the air it is not the ground's at all. A car thrown off the side of a
+  // hill keeps the nose it left with; gravity does not spin it round to lie
+  // along the cliff it is falling past. What turns it over slowly is its own
+  // weight: a car with nothing under its wheels nose-drops, and the drop is a
+  // turn about its side axis at a rate set by where its weight sits - which is
+  // the same for every car, so it is one number here.
+  //
+  // Read from the ground instead, the air pitch was following the slope of the
+  // cliff the car had just left, and a car flying out over a hillside pitched
+  // its nose down forty degrees in a fraction of a second. That nose was then
+  // inside the hill it was flying out of, and the car looked buried in the
+  // bank it had just driven off.
   const landing = wasAirborne && !vehicle.airborne;
-  const lag = vehicle.airborne ? AIR_LEAN_LAG : landing ? LEAN_LAG * 0.5 : LEAN_LAG;
+  if (vehicle.airborne) {
+    // The moment it leaves the ground it keeps the nose it had while its wheels
+    // were still on it. `leanPitch` is that: it is what the car looked like a
+    // frame ago, before this frame's four wheel samples took in ground on the
+    // far side of the cliff. Seeded from `_sit.pitch` - which on the leaving
+    // frame is measured across an edge with one wheel up and three down - the
+    // car started its flight already pitched over.
+    if (!wasAirborne) {
+      vehicle.airPitch = vehicle.leanPitch ?? vehicle.pitch ?? 0;
+    }
+    // A car with nothing under its wheels noses over slowly, and stops where a
+    // car would: hanging nose down is not the same as diving. Once its nose has
+    // reached the ground it stops nosing over altogether - the ground is what
+    // stops it, not a timer.
+    vehicle.airPitch = vehicle.noseDown
+      ? (vehicle.airPitch ?? 0)
+      : Math.min(AIR_PITCH_LIMIT, (vehicle.airPitch ?? 0) + AIR_NOSE_DROP * dt);
+    vehicle.pitch = vehicle.airPitch;
+    // Across the car, the springs keep whatever roll they had; there is no
+    // ground across a cliff to lean it on.
+    vehicle.leanRoll = vehicle.leanRoll ?? _sit.roll;
+    vehicle.groundRoll = vehicle.leanRoll;
+
+    // A nose-down car reaches the ground with its nose before its wheels do.
+    //
+    // The nose rests on the ground rather than the whole body being put on it: a
+    // car landing on its nose still has its wheels in the air, and dropping the
+    // body to where the nose touched was the last half metre in one frame, which
+    // is what the camera went down with. What happens instead is what a car
+    // does: it comes down on its nose, the nose stops, and the body falls
+    // forward onto its wheels over the next moments.
+    const over = bodyLift(terrain, vehicle);
+    if (over > 0 && vehicle.y - bend < 1.5) {
+      vehicle.y += over;
+      vehicle.vy = 0;
+      // The nose is down, and it stays where it is: the body levels off on it
+      // while the wheels come down. Left to keep nosing over, the car would be
+      // lifted by its own nose every frame and never come down.
+      vehicle.noseDown = true;
+    }
+    if (vehicle.noseDown) {
+      // Resting on its nose. The body falls forward onto its wheels over the
+      // next moments, and the height it has is where its nose is holding it.
+      const hold = bodyLift(terrain, vehicle);
+      if (hold > 0) vehicle.y += hold;
+      vehicle.vy = 0;
+      vehicle.pitch *= Math.exp(-dt / NOSE_SETTLE);
+      vehicle.airPitch = vehicle.pitch;
+      // Level enough for the wheels to reach the ground. The car is let go of
+      // the nose from here and falls the rest of the way on its own: putting it
+      // straight down on the ground instead was the last half metre in one
+      // frame, which is the dip the camera took.
+      if (Math.abs(vehicle.pitch) < NOSE_SETTLED) {
+        vehicle.pitch = 0;
+        vehicle.airPitch = 0;
+        vehicle.noseDown = false;
+        // Let go of the nose: it falls the rest of the way like anything else
+        // in the air, and the ground catches it when it gets there.
+        vehicle.airborne = vehicle.y > bend + 0.02;
+        vehicle.vy = 0;
+      }
+    }
+    return vehicle.y;
+  }
+
+  const lag = landing ? LEAN_LAG * 0.5 : LEAN_LAG;
   const k = 1 - Math.exp(-dt / lag);
+  if (!_sit.fitted && !landing) {
+    // Straddling the edge of a hill, so there is no plane under the four wheels
+    // to lean on. The car keeps the lean it had: it is one wheel away from being
+    // in the air anyway, and the angle of the cliff face is not the angle it is
+    // driving at.
+    vehicle.pitch = vehicle.leanPitch ?? vehicle.pitch ?? 0;
+    vehicle.groundRoll = vehicle.leanRoll ?? vehicle.groundRoll ?? 0;
+    vehicle.airPitch = vehicle.pitch;
+    return keepBodyAboveGround(terrain, vehicle);
+  }
   vehicle.leanPitch = (vehicle.leanPitch ?? _sit.pitch) + (_sit.pitch - (vehicle.leanPitch ?? _sit.pitch)) * k;
   vehicle.leanRoll = (vehicle.leanRoll ?? _sit.roll) + (_sit.roll - (vehicle.leanRoll ?? _sit.roll)) * k;
   vehicle.pitch = vehicle.leanPitch;
   vehicle.groundRoll = vehicle.leanRoll;
+  // The wheels are on the ground again and the car's own nose is what it lands
+  // on: the air pitch is done.
+  vehicle.airPitch = vehicle.pitch;
 
+  return keepBodyAboveGround(terrain, vehicle);
+}
+
+// A car's height is the average of what is under its four wheels, which is the
+// height of its origin when the body is level. A body that is pitched is not
+// level, and its nose and tail hang below that origin: a car coming down with
+// its nose over sits with its tail on the ground and its nose through it.
+//
+// This lifts the body until no part of it is under the ground beneath it, and it
+// only ever lifts: a car that is flying high above the hill is left alone. The
+// corners read are the bumpers, which are the lowest and longest part of the
+// body, so a nose-down car is lifted by its nose and a tail-down one by its tail.
+const BODY_REACH = 2.3;
+const BODY_BOTTOM = 0.34;
+// The most the body is ever lifted to keep its bumpers out of the ground. Past
+// this the ground under a bumper is the face of the hill beside the car, not
+// the road under it.
+const BODY_LIFT_MAX = 0.5;
+
+// How far the body would have to rise for none of its corners to be under the
+// ground beneath it. Zero or less means it is clear.
+export function bodyLift(terrain, vehicle) {
+  const fx = Math.sin(vehicle.heading);
+  const fz = Math.cos(vehicle.heading);
+  const rx = Math.cos(vehicle.heading);
+  const rz = -Math.sin(vehicle.heading);
+  const sinPitch = Math.sin(vehicle.pitch ?? 0);
+  const sinRoll = Math.sin(vehicle.groundRoll ?? 0);
+  let lift = 0;
+  for (const af of [BODY_REACH, -BODY_REACH]) {
+    for (const ac of [0.85, -0.85]) {
+      const cx = vehicle.x + fx * af + rx * ac;
+      const cz = vehicle.z + fz * af + rz * ac;
+      // The height of this corner of the body: a point `af` forward drops by
+      // `sin(pitch) * af`, and a point `ac` to the side drops by the roll.
+      const cy = vehicle.y + BODY_BOTTOM - sinPitch * af - sinRoll * ac;
+      lift = Math.max(lift, terrain.heightAt(cx, cz) - cy);
+    }
+  }
+  return lift;
+}
+
+export function keepBodyAboveGround(terrain, vehicle) {
+  const lift = bodyLift(terrain, vehicle);
+  // Only a small lift. A car whose bumper is a hand's width under the street it
+  // has just landed on is a car that needs its nose held up; a car whose bumper
+  // is a metre under the ground is a car whose side is against the face of the
+  // hill, and lifting it would carry it up the cliff it is meant to be beside.
+  // Half a metre is about the ride height plus the drop a pitch can put on the
+  // bumper, which is the whole of the case this is for.
+  if (lift > 0 && lift <= BODY_LIFT_MAX) vehicle.y += lift;
   return vehicle.y;
 }

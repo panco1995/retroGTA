@@ -1800,10 +1800,15 @@ export function createGame(canvas) {
     const targetX = driving ? hero.x : player.x;
     const targetZ = driving ? hero.z : player.z;
     const gy = world.ground(targetX, targetZ);
-    // What the camera looks at is the body's own height, not the ground's: a
-    // person who has jumped, or stepped off a bank and not landed yet, is above
-    // the ground under them, and the camera goes with them.
-    const feet = mode === 'foot' ? (player.y ?? gy) : gy;
+    // What the camera follows is the body's own height, not the ground's: a
+    // person who has jumped, or a car that has been thrown off the side of the
+    // hill, is above the ground under it until it comes down.
+    //
+    // Following the ground instead made the camera drop the height of the cliff
+    // the moment the car crossed its edge - the ground under a car in the air is
+    // five metres below it - and then lerp back up, which is the drift you see
+    // as the car flies off a hill.
+    const feet = (driving ? hero.y : player.y) ?? gy;
     let camYaw = yaw;
     let camPitch = pitch;
     let dist = driving ? 10.5 : started ? 6.4 : 12.5;
@@ -1861,8 +1866,11 @@ export function createGame(canvas) {
       return;
     } else if (view === 'top') {
       camera.up.set(0, 0, -1);
-      desired.set(targetX, gy + (driving ? 52 : 38), targetZ);
-      look.set(targetX, gy, targetZ);
+      // Over the car, not over the ground under it: a car in the air is still
+      // the thing being watched, and a camera pinned to the ground would watch
+      // it fly out of frame.
+      desired.set(targetX, feet + (driving ? 52 : 38), targetZ);
+      look.set(targetX, feet, targetZ);
       if (snap || !camReady) {
         camera.position.copy(desired);
         camReady = true;
@@ -1880,7 +1888,7 @@ export function createGame(canvas) {
       camYaw = Math.PI * 0.75;
       camPitch = 0.98;
       dist = driving ? 32 : 24;
-      lookY = gy + 1.1;
+      lookY = feet + 1.1;
     } else {
       camera.up.set(0, 1, 0);
     }

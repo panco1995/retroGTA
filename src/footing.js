@@ -97,7 +97,16 @@ export function followGround(body, groundY, dt, opts = {}) {
   if (wasAirborne) {
     const vy = vy0 - G * dt;
     const y = y0 + vy * dt;
-    if (y <= groundY) {
+    // It has come down. The test is against the ground this step, with the
+    // body's own speed taken out of it: a body that is barely moving and a
+    // ground that drops away under it are both "at the ground" to a plain
+    // comparison, and a body that is at the ground is landed - which is the
+    // shape of the hop the car used to make along an edge, leaving and landing
+    // every other frame while the ground slid away under it.
+    //
+    // A landing needs the body to be at or below the ground by more than the
+    // step it would take next frame.
+    if (y <= groundY + Math.max(0, -vy) * dt * 0.5) {
       body.y = groundY;
       body.vy = groundVy;
       body.airborne = false;

@@ -182,6 +182,88 @@ for (const speed of [4, 12, 20]) {
     pitchStep < 4, `${pitchStep.toFixed(1)} deg in the worst frame`);
   check('a car in the air does nose over to follow its fall',
     maxPitch > 5, `${maxPitch.toFixed(1)} deg at the most`);
+  // A car thrown off a hill keeps the nose it left with and drops it slowly.
+  // Reading the air pitch from the ground under it made it follow the slope of
+  // the cliff it had just left, and forty degrees of nose-down is not a car
+  // flying, it is a car that has already crashed.
+  check('a car in the air does not pitch over to lie along the hill',
+    maxPitch < 35, `${maxPitch.toFixed(1)} deg at the most`);
+}
+
+// A car flying off the hill does not go through the hill. Its bumper is the
+// lowest part of it, and a car that is pitched is a car whose nose or tail is
+// below the height it is placed at.
+{
+  const { buildCity } = await import('../src/city.js');
+  const city = buildCity();
+  const ground = city.terrain.heightAt;
+  const BODY_BOTTOM = 0.34;
+  const REACH = 2.3;
+
+  // How deep the lowest corner of the body is under the ground beneath it.
+  function deepest(car) {
+    const fx = Math.sin(car.heading);
+    const fz = Math.cos(car.heading);
+    const rx = Math.cos(car.heading);
+    const rz = -Math.sin(car.heading);
+    let worst = 0;
+    for (const af of [REACH, -REACH]) {
+      for (const ac of [0.85, -0.85]) {
+        const cx = car.x + fx * af + rx * ac;
+        const cz = car.z + fz * af + rz * ac;
+        const cy = car.y + BODY_BOTTOM - Math.sin(car.pitch) * af - Math.sin(car.groundRoll ?? 0) * ac;
+        worst = Math.max(worst, ground(cx, cz) - cy);
+      }
+    }
+    return worst;
+  }
+
+  // The fast case: a car driven off the side of the plateau at speed, which is
+  // the one that had it buried a metre deep in the cliff it was leaving.
+  for (const [heading, name] of [
+    [-Math.PI / 2, 'west'], [(-3 * Math.PI) / 4, 'south-west'],
+    [-Math.PI / 4, 'north-west'], [Math.PI / 2, 'east'],
+  ]) {
+    const car = createVehicle({ type: 'sedan', color: 0x888888, x: -112, z: -48 });
+    car.heading = heading;
+    settleOnGround(city.terrain, car, 0);
+    let worst = 0;
+    for (let i = 0; i < 130; i += 1) {
+      car.x += Math.sin(heading) * 14 * dt;
+      car.z += Math.cos(heading) * 14 * dt;
+      settleOnGround(city.terrain, car, dt);
+      worst = Math.max(worst, deepest(car));
+    }
+    check(`a car thrown off the ${name} side does not go through the hill`,
+      worst < 0.15, `${worst.toFixed(2)} m at the deepest`);
+  }
+
+  // And the height it falls through is continuous: no frame may move the body
+  // more than it could have fallen. A car put down where its nose touched
+  // instead of falling onto it dropped the last half metre in one frame, and the
+  // camera went down with it - which is the drift seen on the way off a hill.
+  {
+    const heading = -Math.PI / 2;
+    const car = createVehicle({ type: 'sedan', color: 0x888888, x: -112, z: -48 });
+    car.heading = heading;
+    settleOnGround(city.terrain, car, 0);
+    // More than free fall from rest could cover in a step, with room for the
+    // speed the car already had.
+    const most = 16 * dt + 0.02;
+    let jump = 0;
+    let at = -1;
+    let prev = car.y;
+    for (let i = 0; i < 160; i += 1) {
+      car.x += Math.sin(heading) * 14 * dt;
+      car.z += Math.cos(heading) * 14 * dt;
+      settleOnGround(city.terrain, car, dt);
+      const d = Math.abs(car.y - prev);
+      if (d > jump) { jump = d; at = i; }
+      prev = car.y;
+    }
+    check('a car flying off the hill falls without jumping', jump <= most,
+      `${jump.toFixed(2)} m in the worst frame at ${at}, a step allows ${most.toFixed(2)}`);
+  }
 }
 
 // Over the crest of a hill: the car leaves the ground going up, and a faster car

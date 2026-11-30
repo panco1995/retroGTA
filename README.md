@@ -23,9 +23,11 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Cars that leave the ground.** A car carries its own vertical speed, so the crest of the hill throws it into the air and it lands with a shove into the springs. A slope is followed, not launched off — what counts as a crest is how sharply the grade changes.
 
-**Ground with a surface.** Height, lean and material in one place. Sand takes grip and top speed away; a pavement is a little slower than the road. Everything asks the same object, so a car and a person always stand on the same answer.
+**Ground with a surface.** The ground is the shape of the land plus the surface laid on it - the roads, the pavements, the sand - and one lookup answers both how high it is and what it is made of. Sand takes grip and top speed away; a pavement is a little slower than the road. Everything asks the same object, so a car and a person always stand on the same answer: a person in the middle of the road stands on the road, and a car's wheels touch the pavement it is on.
 
 **Collision with a sense of height.** A collider can carry `minY`/`maxY` and is then only in the way of a vehicle whose own range overlaps. The side of a hill is solid without walling off the street at its foot, where the hill is level with the street.
+
+**A city that follows the ground.** A building stands on the lowest ground under it, so it never hangs over a slope, and the city leaves ground it cannot build on to the hill. The cliffs down the sides of the hill are drawn as well as collided with, and they are the same piece: what you can see is what you stop against.
 
 **One physics world.** Everything that falls shares it: people knocked down and furniture thrown by a car. One gravity for the whole game. Anything given to the world falls, lands and hits what is nearby without being registered anywhere.
 

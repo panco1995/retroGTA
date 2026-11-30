@@ -95,6 +95,15 @@ export function buildCity() {
   let shopCount = 0;
 
   const asphaltMat = solid(0x3a3d42, 0.96);
+  // How uneven the ground may be under a building before the city leaves it
+  // alone. A quarter of a metre is a step up to the doorstep, not a hillside.
+  const MAX_GROUND_ROUGH = 0.25;
+  // The hill and the cliffs down its sides are the same rock.
+  const hillMat = new THREE.MeshStandardMaterial({
+    color: 0x3e3a34,
+    roughness: 1,
+    side: THREE.DoubleSide,
+  });
   const walkMat = solid(0xa3988c, 0.95);
   const concrete = solid(0x8f8b84, 0.92);
   const metal = solid(0x2c2e32, 0.48, 0.45);
@@ -132,14 +141,15 @@ export function buildCity() {
   function addHouse(opts) {
     const { x, z, w, d, face, shop, style, safehouse: isSafe } = opts;
     const height = buildingHeight(opts);
-    // A building stands on the ground, so its base is the ground's height.
-    const baseY = opts.baseY ?? ground.heightAt(x, z);
     const sign = style !== 'industrial' && shop ? SIGNS[shopCount++ % SIGNS.length] : null;
-    group.add(createBuilding({ ...opts, baseY, sign }));
 
     const swap = face === 'east' || face === 'west';
     const hw = (swap ? d : w) / 2;
     const hd = (swap ? w : d) / 2;
+    // A building stands on the ground, so its base is the lowest ground under
+    // it: the base is flat, and the hill is not.
+    const baseY = opts.baseY ?? groundUnder(x, z, hw * 2, hd * 2).low;
+    group.add(createBuilding({ ...opts, baseY, sign }));
     const bounds = { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
     if (face === 'south') bounds.maxZ += 0.25;
     if (face === 'north') bounds.minZ -= 0.25;
@@ -180,6 +190,13 @@ export function buildCity() {
       const floors = preset?.floors ?? 3 + Math.floor(hash(seed, i + 5) * 2.6);
       const cx = cursor + w / 2;
       const cz = face === 'south' ? zFront - depth / 2 : zFront + depth / 2;
+      // The hill is the ground's own business: a house only goes where the
+      // ground will hold it.
+      if (!groundHolds(cx, cz, w, depth)) {
+        cursor += w + gap;
+        i += 1;
+        continue;
+      }
       const shop = preset ? !!preset.shop : hash(seed, i + 9) < 0.28;
       addHouse({
         x: cx,
@@ -208,35 +225,38 @@ export function buildCity() {
     const w2 = usable - w1;
     const depth = 14;
     const cz = zFront - depth / 2;
-    addHouse({
-      x: x0 + w1 / 2,
-      z: cz,
-      w: w1,
-      d: depth,
-      floors: 2,
-      face: 'south',
-      style: 'industrial',
-      color: hash(seed, 3) > 0.5 ? 0x6a6e72 : 0x7a5a46,
-      seed,
-    });
-    addHouse({
-      x: x0 + w1 + gap + w2 / 2,
-      z: cz,
-      w: w2,
-      d: depth,
-      floors: 2,
-      face: 'south',
-      style: 'industrial',
-      color: 0x5e6564,
-      seed: seed + 8,
-    });
+    const sheds = [
+      { x: x0 + w1 / 2, w: w1, color: hash(seed, 3) > 0.5 ? 0x6a6e72 : 0x7a5a46, seed },
+      { x: x0 + w1 + gap + w2 / 2, w: w2, color: 0x5e6564, seed: seed + 8 },
+    ];
+    for (const shed of sheds) {
+      // The hill is the ground's own business: a shed only goes where the
+      // ground will hold it.
+      if (!groundHolds(shed.x, cz, shed.w, depth)) continue;
+      addHouse({
+        x: shed.x,
+        z: cz,
+        w: shed.w,
+        d: depth,
+        floors: 2,
+        face: 'south',
+        style: 'industrial',
+        color: shed.color,
+        seed: shed.seed,
+      });
+    }
   }
 
   // Hand-placed buildings, like the safehouse: the map data gives a spot on a
   // street frontage and the same building builder does the rest.
   function addPlacedBuilding(spec, style) {
     const { x, z, w, d, face, color } = spec;
-    const baseY = ground.heightAt(x, z);
+    const swap = face === 'east' || face === 'west';
+    const hw = (swap ? d : w) / 2;
+    const hd = (swap ? w : d) / 2;
+    // A building stands on the lowest ground under it, so it never hangs over
+    // a slope.
+    const baseY = groundUnder(x, z, hw * 2, hd * 2).low;
     const house = createBuilding({
       ...spec,
       style,
@@ -245,9 +265,6 @@ export function buildCity() {
     });
     group.add(house);
 
-    const swap = face === 'east' || face === 'west';
-    const hw = (swap ? d : w) / 2;
-    const hd = (swap ? w : d) / 2;
     const bounds = { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
     if (face === 'south') bounds.maxZ += 0.25;
     if (face === 'north') bounds.minZ -= 0.25;
@@ -387,14 +404,38 @@ export function buildCity() {
     return ground.baseAt(x, z);
   }
 
+  // How the ground lies under a building's footprint: how high it is at the
+  // lowest point, and how uneven it is across the whole thing.
+  //
+  // A building has a flat base, so it stands on the lowest ground under it and
+  // never hangs over a slope. And it needs ground flat enough to stand on: a
+  // house on a hillside would be dug into the hill on one side and left
+  // floating on the other, so the city leaves such ground to the hill.
+  function groundUnder(x, z, w, d) {
+    const hs = [
+      ground.heightAt(x - w / 2, z - d / 2),
+      ground.heightAt(x + w / 2, z - d / 2),
+      ground.heightAt(x + w / 2, z + d / 2),
+      ground.heightAt(x - w / 2, z + d / 2),
+      ground.heightAt(x, z),
+    ];
+    return { low: Math.min(...hs), high: Math.max(...hs) };
+  }
+
+  // Whether a building can stand here at all.
+  function groundHolds(x, z, w, d) {
+    const g = groundUnder(x, z, w, d);
+    return g.high - g.low <= MAX_GROUND_ROUGH;
+  }
+
   // Whether a point is on the hill, for the roads and walks that must not be
   // laid across it.
   function hillCovers(x, z) {
     return hill.covers(x, z);
   }
 
-  // Walls along the edges of the hill, cut into pieces that each know how high
-  // they are.
+  // The cliff along the edges of the hill, cut into pieces that each know how
+  // high they are.
   //
   // The hill's edges are the four sides of the climb and of the far slope, plus
   // the two long sides of each arm. Along each one the ground on the hill
@@ -406,6 +447,10 @@ export function buildCity() {
   // outside ground and `maxY` at the hill's own height there. collision.js
   // skips a collider whose heights do not overlap the car's, which is what lets
   // the street beside the climb stay open where the climb is above it.
+  //
+  // The cliff is drawn as well as collided with, and it is the same box: the
+  // ground used to just stop at the edge of the hill, with a wall you could
+  // not see standing on it. What you can see is what you hit.
   function addHillSides(h) {
     const { roadX, zLow, zHigh, rise, taper } = h;
     const zNorth = zHigh - ROAD_W;
@@ -416,6 +461,20 @@ export function buildCity() {
     const piece = 4;
     // How thin the wall is, either side of the line it follows.
     const thick = 0.35;
+
+    // The face of the cliff: the same box the collider is, so the wall you
+    // can see is exactly the wall you stop against.
+    function cliff(x, z, heading, length, from, to) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(thick, to - from, length),
+        hillMat,
+      );
+      mesh.position.set(x, (from + to) / 2, z);
+      mesh.rotation.y = heading;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
 
     // An edge running along Z, at a fixed x, from z0 to z1. `outside` is the
     // ground beside the hill, which for all of these is the level of the street.
@@ -439,6 +498,7 @@ export function buildCity() {
           minY: outside,
           maxY: top,
         });
+        cliff(x, mid, 0, Math.abs(b - a), outside, top);
       }
     }
 
@@ -463,6 +523,7 @@ export function buildCity() {
           minY: outside,
           maxY: top,
         });
+        cliff(mid, z, Math.PI / 2, Math.abs(b - a), outside, top);
       }
     }
 
@@ -683,7 +744,7 @@ export function buildCity() {
     // The ground of the hill itself, once, from the same description the height
     // comes from.
     const hillMesh = buildFeatureMeshes(hill.features, {
-      hill: new THREE.MeshStandardMaterial({ color: 0x3e3a34, roughness: 1, side: THREE.DoubleSide }),
+      hill: hillMat,
       pad: solid(0x3e3a34, 1),
       ground: solid(0x3e3a34, 1),
     });

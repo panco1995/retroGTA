@@ -175,7 +175,7 @@ export function vehicleBlockedBy(x, z, heading, length, width, colliders, circle
   return blocker === REGION ? null : blocker;
 }
 
-export function blocked(x, z, radius, colliders) {
+export function blocked(x, z, radius, colliders, span = null) {
   const r2 = radius * radius;
   const list = nearby(colliders, x, z, radius);
   let hasRegion = false;
@@ -187,6 +187,10 @@ export function blocked(x, z, radius, colliders) {
       if (!inRegion && insidePolygon(x, z, c.keepInside)) inRegion = true;
       continue;
     }
+    // A wall that stands below the body, or above its head, is not in the
+    // way: what is in the way is a wall the body would have to go through.
+    if (span && c.minY !== undefined
+      && (span.max <= c.minY || span.min >= c.maxY)) continue;
     if (c.circle) {
       const px = x - c.x;
       const pz = z - c.z;
@@ -292,10 +296,10 @@ export function deepestContact(x, z, radius, colliders) {
   return best;
 }
 
-export function moveCircle(x, z, dx, dz, radius, colliders) {
+export function moveCircle(x, z, dx, dz, radius, colliders, span = null) {
   const nx = x + dx;
   const nz = z + dz;
-  if (!blocked(nx, nz, radius, colliders)) return { x: nx, z: nz };
+  if (!blocked(nx, nz, radius, colliders, span)) return { x: nx, z: nz };
 
   // The step went into something. Slide along the surface it hit instead of
   // stopping dead against it: step back out to the surface and keep the part
@@ -304,20 +308,20 @@ export function moveCircle(x, z, dx, dz, radius, colliders) {
   if (hit) {
     const sx = nx + hit.nx * hit.depth;
     const sz = nz + hit.nz * hit.depth;
-    if (!blocked(sx, sz, radius, colliders)) return { x: sx, z: sz };
+    if (!blocked(sx, sz, radius, colliders, span)) return { x: sx, z: sz };
     // The slide put the body exactly where it touches, and a body that is
     // exactly touching is a body that is still touching - the last bit of the
     // step is lost to the arithmetic. Try again, a hair further out.
     const out = hit.depth + 1e-9;
     const ax = nx + hit.nx * out;
     const az = nz + hit.nz * out;
-    if (!blocked(ax, az, radius, colliders)) return { x: ax, z: az };
+    if (!blocked(ax, az, radius, colliders, span)) return { x: ax, z: az };
   }
 
   // A corner, or a surface the slide cannot reach: take whichever axis is
   // still free.
-  if (!blocked(nx, z, radius, colliders)) return { x: nx, z: z };
-  if (!blocked(x, nz, radius, colliders)) return { x, z: nz };
+  if (!blocked(nx, z, radius, colliders, span)) return { x: nx, z: z };
+  if (!blocked(x, nz, radius, colliders, span)) return { x, z: nz };
 
   // Wedged inside something: climb out of it.
   const stuck = deepestContact(x, z, radius, colliders);

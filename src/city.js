@@ -508,7 +508,17 @@ export function buildCity() {
         const a = z0 + dir * (len * i) / steps;
         const b = z0 + dir * (len * (i + 1)) / steps;
         const mid = (a + b) / 2;
-        const top = groundHeight(x, mid);
+        // The wall is as high as the lowest ground along the piece, not the
+        // ground at its middle. The face of the cliff follows the ground
+        // along the edge, so a wall as high as the middle would stand above
+        // the face you can see, at the low end of the piece: a step of
+        // nothing in the air that stops a car driving along the edge of the
+        // hill, and the reason the edge felt like a wall of air.
+        const top = Math.min(
+          groundHeight(x, a),
+          groundHeight(x, mid),
+          groundHeight(x, b),
+        );
         const outside = groundBeside(x, mid, 1, 0);
         if (top - outside < SIDE_MIN_HEIGHT) continue;
         colliders.push({
@@ -534,7 +544,11 @@ export function buildCity() {
         const a = x0 + dir * (len * i) / steps;
         const b = x0 + dir * (len * (i + 1)) / steps;
         const mid = (a + b) / 2;
-        const top = groundHeight(mid, z);
+        const top = Math.min(
+          groundHeight(a, z),
+          groundHeight(mid, z),
+          groundHeight(b, z),
+        );
         const outside = groundBeside(mid, z, 0, 1);
         if (top - outside < SIDE_MIN_HEIGHT) continue;
         colliders.push({

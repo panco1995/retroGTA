@@ -59,6 +59,10 @@ const ATTACK_RANGE = 1.9;
 // slope. Generous: a bus is under four metres, and the point is not to clip a
 // wing mirror, it is to tell a wall the car is above from one it is behind.
 const CAR_SPAN = 3.2;
+// How tall a person is taken to be, for the same reason: a wall below their
+// feet is a wall they can step off, and one above their head is one they walk
+// under.
+const BODY_SPAN = 1.8;
 
 export function createGame(canvas) {
   // A phone has a fraction of a desktop's fill rate, so the backing store is
@@ -1340,6 +1344,18 @@ export function createGame(canvas) {
     return yaw;
   }
 
+  // The player's body, as the height range it fills: from the ground under
+  // their feet, plus whatever the jump has lifted them by, to the top of
+  // their head.
+  //
+  // This is what lets them step off a bank and hop up onto one: a wall that
+  // stands below their feet is a wall they are already above, and a wall they
+  // have jumped above is one they can pass.
+  function playerSpan() {
+    const feet = world.ground(player.x, player.z) + player.jumpY;
+    return { min: feet, max: feet + BODY_SPAN };
+  }
+
   function updateJump(dt) {
     if (input.consume('brake') && !player.airborne) {
       player.airborne = true;
@@ -1402,7 +1418,10 @@ export function createGame(canvas) {
       player.heading += delta * (1 - Math.pow(0.0008, dt));
       player.group.rotation.y = player.heading;
     }
-    const step = moveCircle(player.x, player.z, ix * speed * dt, iz * speed * dt, player.radius, collidersFor(true, null, player));
+    const step = moveCircle(
+      player.x, player.z, ix * speed * dt, iz * speed * dt,
+      player.radius, collidersFor(true, null, player), playerSpan(),
+    );
     player.x = step.x;
     player.z = step.z;
     player.group.position.set(
@@ -1436,6 +1455,7 @@ export function createGame(canvas) {
       (dz / dist) * speed * dt,
       player.radius,
       collidersFor(true, null, player),
+      playerSpan(),
     );
     player.x = step.x;
     player.z = step.z;

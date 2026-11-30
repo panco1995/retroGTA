@@ -25,7 +25,7 @@ Every push to `main` publishes. The workflow installs, runs `npm run check`, bui
 
 **Ground with a surface.** The ground is the shape of the land plus the surface laid on it - the roads, the pavements, the sand - and one lookup answers both how high it is and what it is made of. Sand takes grip and top speed away; a pavement is a little slower than the road. Everything asks the same object, so a car and a person always stand on the same answer: a person in the middle of the road stands on the road, and a car's wheels touch the pavement it is on.
 
-**Collision with a sense of height.** A collider can carry `minY`/`maxY` and is then only in the way of a vehicle whose own range overlaps. The side of a hill is solid without walling off the street at its foot, where the hill is level with the street.
+**Collision with a sense of height.** A collider can carry `minY`/`maxY` and is then only in the way of a body whose own range overlaps. The side of a hill is solid without walling off the street at its foot, where the hill is level with the street. A body is stopped by what it would have to go through, not by everything that happens to be in the way at some height: a person steps off a bank they are standing above and hops up onto one.
 
 **A city that follows the ground.** A building stands on the lowest ground under it, so it never hangs over a slope, and the city leaves ground it cannot build on to the hill. The safehouse is turned with its front away from the slope, so its steps are on the ground and the hill is behind it. The cliffs down the sides of the hill are drawn as well as collided with, and they are the same piece: what you can see is what you stop against.
 

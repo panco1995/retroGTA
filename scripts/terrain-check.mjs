@@ -174,12 +174,24 @@ const ramp = terrainOver((x, z) => z * RISE);
     x, z, 0, 4.45, 1.85, city.colliders, null, { min: y, max: y + CAR_SPAN },
   );
 
-  // Well up the climb: a car at the height of the road there is stopped.
+  // Well up the climb: the edge of the hill is not a wall in the air. A car
+  // driving along it can leave the road and drop down the flank, which is
+  // what the edge of a hill is.
   const upZ = -30;
   const upY = city.terrain.heightAt(h.roadX, upZ);
-  check('a car cannot drive into the side of the raised road',
-    blocked(edge + 1.2, upZ, upY),
+  check('a car on the road can leave the edge of the hill',
+    !blocked(edge + 1.2, upZ, upY),
     `at z ${upZ}, y ${upY.toFixed(2)}`);
+
+  // And no wall along the edge stands higher than the ground it stands on:
+  // a wall higher than the face of the cliff that is drawn there is a step
+  // of nothing in the air.
+  let tallest = 0;
+  for (const w of walls) {
+    tallest = Math.max(tallest, w.maxY - city.terrain.heightAt(w.x, w.z));
+  }
+  check('no wall along the edge stands above the ground it stands on',
+    tallest < 0.001, `tallest ${tallest.toFixed(3)} m`);
 
   // Near the foot, the ground on the hill is level with the street, so there
   // is no wall to stop anything: that is a kerb, not a cliff.
@@ -205,6 +217,40 @@ const ramp = terrainOver((x, z) => z * RISE);
     && r.x - r.w / 2 < edge && r.x + r.w / 2 > edge);
   check('no road runs across the hill’s edge, so no wall closes one',
     crossing.length === 0, `${crossing.length} roads cross it`);
+
+  // A person on the hill's shoulder can step off the edge: the wall along it
+  // stands below their feet there. And in the yard below, the bank is a wall
+  // on the ground, and a hop clears it.
+  //
+  // This is what the wall's height range is for: a body is stopped by what
+  // it would have to go through, not by everything that happens to be in the
+  // way at some height.
+  {
+    const { moveCircle } = await import('../src/collision.js');
+    const spanAt = (x, z, lift = 0) => {
+      const feet = city.terrain.heightAt(x, z) + lift;
+      return { min: feet, max: feet + 1.8 };
+    };
+    const walk = (from, dx, lift = 0) => {
+      let x = from;
+      let z = -16;
+      for (let i = 0; i < 200; i += 1) {
+        const step = moveCircle(x, z, dx, 0, 0.38, city.colliders, spanAt(x, z, lift));
+        x = step.x;
+        z = step.z;
+      }
+      return x;
+    };
+    check('a person can step off the edge of the hill',
+      walk(edge - 0.6, 0.05) > edge + 0.5,
+      `got to x ${walk(edge - 0.6, 0.05).toFixed(1)}`);
+    check('the bank stops a person on the ground',
+      walk(edge + 2, -0.05) > edge + 0.5,
+      `got to x ${walk(edge + 2, -0.05).toFixed(1)}`);
+    check('a person can hop up onto the bank',
+      walk(edge + 2, -0.05, 1.2) < edge,
+      `got to x ${walk(edge + 2, -0.05, 1.2).toFixed(1)}`);
+  }
 }
 
 // The safehouse.
